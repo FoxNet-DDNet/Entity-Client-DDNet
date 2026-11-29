@@ -500,35 +500,37 @@ bool CFinishPrediction::BuildGrid(CGrid *pGrid) const
 		std::vector<int> vNumbers;
 		for(const auto &[Number, vCells] : CheckOuts)
 			vNumbers.push_back(Number);
-		const int Layers = (int)vNumbers.size() + 1;
-		if((int64_t)Cells * 2 * Layers <= (int64_t)gs_MaxStates)
+		const int RawGroups = (int)vNumbers.size() + 1;
+		std::unordered_map<int, int> CheckoutGroupByCell;
+		std::unordered_map<int, int> CheckGroupByCell;
+		for(size_t Index = 0; Index < vNumbers.size(); Index++)
+			for(int Cell : CheckOuts[vNumbers[Index]])
+				CheckoutGroupByCell[Cell] = (int)Index + 1;
+		for(const auto &[Cell, Number] : Checks)
 		{
-			pGrid->m_CheckpointLayers = Layers;
+			// The highest checkout number at or below this checkpoint's
+			int Group = 0;
 			for(size_t Index = 0; Index < vNumbers.size(); Index++)
-				for(int Cell : CheckOuts[vNumbers[Index]])
-					pGrid->m_CheckoutGroupByCell[Cell] = (int)Index + 1;
-			for(const auto &[Cell, Number] : Checks)
-			{
-				// The highest checkout number at or below this checkpoint's
-				int Group = 0;
-				for(size_t Index = 0; Index < vNumbers.size(); Index++)
-					if(vNumbers[Index] <= Number)
-						Group = (int)Index + 1;
-				pGrid->m_CheckGroupByCell[Cell] = Group;
-			}
+				if(vNumbers[Index] <= Number)
+					Group = (int)Index + 1;
+			CheckGroupByCell[Cell] = Group;
+		}
 
-			// And which entrances a tee could walk to from each group's own checkpoint tiles,
-			// which are the only ones that group's layer may use
+		// Which entrances a tee could walk to from each group's own checkpoint tiles, which are
+		// the only ones that group's layer may use. Worked out before the layers are counted,
+		// because a group with none of them is not a layer of its own -- see below.
+		std::unordered_map<int, std::vector<int>> TrapsByGroup;
+		{
 			std::vector<int> vQueue;
 			std::vector<int> vSeenAt(Cells, -1);
 			int Sweep = 0;
-			for(const auto &[Start, Group] : pGrid->m_CheckGroupByCell)
+			for(const auto &[Start, Group] : CheckGroupByCell)
 			{
 				// A tee standing on a checkpoint laid in freeze is frozen the moment it arrives
 				// and walks nowhere at all
 				if(Group <= 0 || !pGrid->Passable(Start) || pGrid->Has(Start, TILEINFO_FREEZE))
 					continue;
-				std::vector<int> &vReachable = pGrid->m_TrapsByGroup[Group];
+				std::vector<int> &vReachable = TrapsByGroup[Group];
 				const int Mark = Sweep++;
 				vQueue.assign(1, Start);
 				vSeenAt[Start] = Mark;
@@ -578,6 +580,35 @@ bool CFinishPrediction::BuildGrid(CGrid *pGrid) const
 					vQueue = std::move(vNext);
 				}
 			}
+		}
+
+		// Only the groups that have an entrance of their own get a layer. The rest fold into
+		// layer 0, and that is not an approximation: in a layer with no usable entrance every
+		// entrance is a dead end, which is exactly what layer 0 already says, so the two layers
+		// would hold the same distances.
+		//
+		// Without the fold a map that numbers a lot of checkpoints asks for more states than the
+		// ceiling allows, and loses the dimension altogether. Offpanic has forty-seven checkout
+		// numbers and a handful of designed pairs, and with the dimension gone its route walked
+		// straight over the kill tiles lining its freeze pools.
+		std::vector<int> vLayerOf(RawGroups, 0);
+		int Layers = 1;
+		for(int Group = 1; Group < RawGroups; Group++)
+		{
+			const auto Found = TrapsByGroup.find(Group);
+			if(Found != TrapsByGroup.end() && !Found->second.empty())
+				vLayerOf[Group] = Layers++;
+		}
+		if(Layers > 1 && (int64_t)Cells * 2 * Layers <= (int64_t)gs_MaxStates)
+		{
+			pGrid->m_CheckpointLayers = Layers;
+			for(const auto &[Cell, Group] : CheckoutGroupByCell)
+				pGrid->m_CheckoutGroupByCell[Cell] = vLayerOf[Group];
+			for(const auto &[Cell, Group] : CheckGroupByCell)
+				pGrid->m_CheckGroupByCell[Cell] = vLayerOf[Group];
+			for(auto &[Group, vReachable] : TrapsByGroup)
+				if(vLayerOf[Group] > 0)
+					pGrid->m_TrapsByGroup[vLayerOf[Group]] = std::move(vReachable);
 
 			// Which exits each of those entrances means, for the passes that carry no checkpoint
 			std::vector<std::vector<int>> vvCheckoutsByGroup(Layers);
@@ -799,15 +830,18 @@ bool CFinishPrediction::Refine(const CGrid &Grid, const std::atomic<bool> &Abort
 	// state index below collapses back to what it was, at no cost to anything.
 	const int Layers = std::max(1, Grid.m_CheckpointLayers);
 	const bool Checkpoints = Layers > 1;
-	// With the dimension on, a checkpoint teleporter entrance is a portal whose destination the
-	// search knows, so it is priced like any other teleporter. Without it there is no destination
-	// to follow and the only honest thing left is to stay off the tile.
-	const int TrapCost = Checkpoints ? 0 : gs_TrapMultiplier * gs_StepCost;
 	// Relative to freeze, so it follows the penalty the player set rather than drifting away
 	// from it
 	const int TrapEnterCost = TeleEnterCost + gs_TrapDeathFreezes * FreezeEnterCost;
-	// Walking onto one is taking it, so with the dimension on nothing may leave a trap on foot
-	const int NoWalkIn = TILEINFO_TELEIN | (Checkpoints ? TILEINFO_TRAP : 0);
+	// Walking onto one is taking it, so nothing may leave a trap on foot, with the dimension or
+	// without it. Without it the search does not know where the trap goes, which makes it a dead
+	// end rather than ground.
+	//
+	// It used to be ground with a surcharge of a hundred steps, half of what one freeze tile
+	// costs. Mappers line freeze pools with these -- Offpanic's are kill tiles round every pool
+	// -- so stepping along the lining was the cheapest way past the freeze, and the route walked
+	// straight through teleporters that in the game would have taken the tee away.
+	const int NoWalkIn = TILEINFO_TELEIN | TILEINFO_TRAP;
 	const auto EdgeSkipCost = [&](int SideA, int SideB) {
 		return HazardSides(Grid, SideA, SideB) * gs_EdgeSkipMultiplier * FreezeEnterCost;
 	};
@@ -932,8 +966,6 @@ bool CFinishPrediction::Refine(const CGrid &Grid, const std::atomic<bool> &Abort
 			// Reachable only as frozen, out of either state
 			FromMobile = FromFrozen = Frozen == gs_StateFrozen;
 			Surcharge = (Grid.Has(Cell, TILEINFO_DEEP) ? DeepEnterCost : FreezeEnterCost) + gs_FrozenDriftCost;
-			if(Grid.Has(Cell, TILEINFO_TRAP))
-				Surcharge += TrapCost;
 		}
 		else if(Unfreezes)
 		{
@@ -947,8 +979,6 @@ bool CFinishPrediction::Refine(const CGrid &Grid, const std::atomic<bool> &Abort
 			FromMobile = Frozen == gs_StateMobile;
 			FromFrozen = Frozen == gs_StateFrozen;
 			Surcharge = Frozen == gs_StateFrozen ? gs_FrozenDriftCost : 0;
-			if(Grid.Has(Cell, TILEINFO_TRAP))
-				Surcharge += TrapCost;
 		}
 		if(!FromMobile && !FromFrozen)
 			continue;
@@ -1370,15 +1400,33 @@ void CFinishPrediction::Search(const std::shared_ptr<CJob> &pJob)
 			{
 				const std::vector<int> &vFrom = Index == 0 ? Grid.m_vStarts : Grid.m_vvTimeCheckpoints[Index - 1];
 				const std::vector<int> &vTo = Index + 2 == Groups ? Grid.m_vFinishes : Grid.m_vvTimeCheckpoints[Index];
-				std::fill(vFromFlags.begin(), vFromFlags.end(), (unsigned char)0);
 				std::fill(vToFlags.begin(), vToFlags.end(), (unsigned char)0);
-				for(int Cell : vFrom)
-					vFromFlags[Cell] = 1;
+
 				for(int Cell : vTo)
 					vToFlags[Cell] = 1;
 
+				// Each leg sets off from the tile the previous one arrived at, not from whichever tile
+				// of that group is cheapest. A mapper may lay the same checkpoint number in more than
+				// one place -- Offpanic has its third both before teleporter 20 and well after it --
+				// and letting the next leg pick its own tile joined two unrelated stretches of map
+				// with a jump no tee can make, skipping the teleporter and everything between.
+				//
+				// Only where the arrival tile has no way on does the whole group get its turn, which
+				// is what every leg did before and is still better than giving up on the chain.
+				const bool Joined = !vLegPath.empty();
 				int StopState = -1;
-				if(!Refine(Grid, Abort, vTo, &vFromFlags, &StopState, &vDistance, &vNext) || StopState < 0)
+				bool Found = false;
+				for(int Attempt = Joined ? 0 : 1; Attempt < 2 && !Found && !Abort.load(); Attempt++)
+				{
+					std::fill(vFromFlags.begin(), vFromFlags.end(), (unsigned char)0);
+					if(Attempt == 0)
+						vFromFlags[vLegPath.back()] = 1;
+					else
+						for(int Cell : vFrom)
+							vFromFlags[Cell] = 1;
+					Found = Refine(Grid, Abort, vTo, &vFromFlags, &StopState, &vDistance, &vNext) && StopState >= 0;
+				}
+				if(!Found)
 				{
 					Ok = false;
 					break;
