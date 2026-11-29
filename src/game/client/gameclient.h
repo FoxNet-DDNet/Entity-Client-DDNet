@@ -1161,6 +1161,17 @@ private:
 	bool m_MapQStopaGivesDj = false;
 	// Only ever turned off by a map, so the default is the path behaviour
 	bool m_MapQuadFreezePathOff = false;
+	// The switches the map's settings open by default with switch_open, so a door on one of
+	// them starts open rather than closed
+	std::vector<int> m_vMapSwitchOpen;
+	// Whether the map runs as a solo server, where a tee has no teammate to stand on or hook
+	bool m_MapSoloServer = false;
+
+public:
+	const std::vector<int> &MapSwitchOpen() const { return m_vMapSwitchOpen; }
+	bool MapSoloServer() const { return m_MapSoloServer; }
+
+private:
 	// FoxNet>
 
 	// tunings for every zone on the map, 0 is a global tune

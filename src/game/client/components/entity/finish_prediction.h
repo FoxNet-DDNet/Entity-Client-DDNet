@@ -113,6 +113,16 @@ private:
 		TILEINFO_CHECK = 1 << 9,
 		// Where a trap sends a tee holding the matching checkpoint
 		TILEINFO_CHECKOUT = 1 << 10,
+		// Nothing below this tile in its column, down to the map's bottom edge, would stop or
+		// thaw a falling tee: a frozen tee here falls out of the map
+		TILEINFO_BOTTOMLESS = 1 << 11,
+		// Standing here changes the tee's flags: a grenade pickup, a shield, a door switch. What
+		// it changes is in CGrid::m_FlagChanges.
+		TILEINFO_FLAGS = 1 << 12,
+		// Part of a door, passable only while the door's flag is set. See CGrid::m_DoorFlagByCell.
+		TILEINFO_DOOR = 1 << 13,
+		// A solid tile a hook holds on, which a tee can pull itself up by
+		TILEINFO_HOOKABLE = 1 << 14,
 	};
 
 	/**
@@ -170,6 +180,52 @@ private:
 		// be a walk from its checkpoint it is very nearly a fixed portal anyway: the tee touches
 		// the checkpoint and steps straight into it, so there is only one exit it can mean.
 		std::unordered_map<int, std::vector<int>> m_TrapSources;
+		// A few things the tee carries with it, as bits, and as a dimension of the search: one bit
+		// for whether it has a grenade, on maps with a grenade pickup, and one per door switch
+		// that can be opened, saying that switch's doors are open. 1 << bits states, so a map
+		// with none of these has one and the dimension collapses away. A search layer is a
+		// checkpoint group and a flag state together, numbered Group * m_FlagStates + Flags, so
+		// the checkpoint group of a layer is Layer / m_FlagStates.
+		//
+		// The grenade matters because a tee with one climbs by jumping off its own explosions,
+		// and carries on upward through freeze on the momentum: Hush's intended route climbs
+		// fifty tiles that way. The doors matter because a map can guard its finish with one:
+		// HyperEdge's finish is right beside the start, behind a door that opens only from a
+		// switch on the far side of the map, and without the door the route walked straight in.
+		int m_FlagStates = 1;
+		// The grenade's bit, or 0 where there is none
+		int m_GrenadeFlag = 0;
+		// What the tee starts with: the doors the map's settings open by default (switch_open)
+		int m_InitialFlags = 0;
+		// Per cell, the bits standing there sets and the bits it clears
+		std::unordered_map<int, std::pair<int, int>> m_FlagChanges;
+		// Per door cell, the bit that has to be set for the door to be open
+		std::unordered_map<int, int> m_DoorFlagByCell;
+		// Each door bit and the switch number it stands for, so tracking can read the real state
+		std::vector<std::pair<int, int>> m_vDoorSwitches;
+		// Per cell, whether a thawed tee there has something to climb by: ground close enough
+		// below to jump from, or a hookable tile close enough above to hook. Filled in by the
+		// worker, see CFinishPrediction::RiseSupport, and only on a solo map, where there is no
+		// teammate to climb by instead; empty everywhere else.
+		bool m_Solo = false;
+		std::vector<unsigned char> m_vRiseSupport;
+		int Layers() const { return m_CheckpointLayers * m_FlagStates; }
+		// The flags a tee has once it is standing here, having arrived with Flags
+		int ApplyFlags(int Cell, int Flags) const
+		{
+			if(!Has(Cell, TILEINFO_FLAGS))
+				return Flags;
+			const auto &[Set, Clear] = m_FlagChanges.at(Cell);
+			return (Flags | Set) & ~Clear;
+		}
+		// Whether a tee with these flags can be standing here at all: a door has to be open, and
+		// a tile that changes the flags leaves them changed
+		bool FlagsFit(int Cell, int Flags) const
+		{
+			if(Has(Cell, TILEINFO_DOOR) && !(Flags & m_DoorFlagByCell.at(Cell)))
+				return false;
+			return ApplyFlags(Cell, Flags) == Flags;
+		}
 		// Read off the config when the snapshot is taken, because the worker must not touch it
 		int m_FreezePenalty = 0;
 		int m_TeleporterBias = 0;
@@ -218,6 +274,14 @@ private:
 		// from anywhere gives the way out of there, which is how the branch a tee is actually on
 		// gets found: walk it until it meets the route.
 		std::vector<int> m_vTravelNext;
+		// The tee's door flags at each node, same size as m_vPath, and which switch each door bit
+		// is. A route can pass the same place twice, once with a door shut and once with it open:
+		// HyperEdge's starts beside its finish and comes back to it after the switch, and tracking
+		// that took the nearest node read nearly finished from the start line. See CTrack.
+		std::vector<unsigned char> m_vNodeFlags;
+		std::vector<std::pair<int, int>> m_vDoorSwitches;
+		int m_DoorMask = 0;
+		int m_InitialFlags = 0;
 		// The route's own cells, mapped to the earliest node that uses them, so the walk above can
 		// tell when it has arrived. A map rather than an array per tile: a route is a few thousand
 		// cells against a map's hundreds of thousands.
@@ -316,6 +380,9 @@ private:
 		ESource m_Source = ESource::NONE;
 		// Its progress as of this frame, which is what the team's figure is taken from
 		float m_Progress = 0.0f;
+		// Which of the route's doors are open for this tee right now, as route flags, or -1 when
+		// that is not known; only nodes with the same door flags are places it can be
+		int m_DoorFlags = -1;
 		bool m_HasProgress = false;
 
 		void Forget()
@@ -364,6 +431,8 @@ private:
 	// looked at, so that switching it on mid-map starts the search this map never ran, and
 	// switching it off gives the route back.
 	bool m_SeenEnabled = false;
+	// A search waiting for the map's settings, see OnMapLoad
+	bool m_SearchPending = false;
 	int m_PredictedTicks = -1;
 	float m_PredictionBlend = 0.0f;
 	// How much of the run the pace window last said was still to come, in ticks. Held so that a
@@ -506,11 +575,14 @@ private:
 	void UpdateTrack(int ClientId, bool Started);
 	void RenderRoute();
 	int NodeAt(CTrack *pTrack, vec2 Pos);
+	/** Which of the route's doors are open for this tee, as route flags, or -1 if unknown. */
+	int DoorFlags(int ClientId);
 	int NodeForTravelLeft(int TravelLeft) const;
 	int NodeForArc(float Arc) const;
 	int PlaceOnBranch(CTrack *pTrack, int Cell);
 
 	static void Search(const std::shared_ptr<CJob> &pJob);
+	static void RiseSupport(CGrid *pGrid);
 	static bool Coarse(const CGrid &Grid, const std::atomic<bool> &Abort, std::vector<int> *pvDistance, std::vector<int> *pvNext);
 	/**
 	 * The refined pass, from vSeeds outwards.
@@ -522,11 +594,11 @@ private:
 	 */
 	static bool Refine(const CGrid &Grid, const std::atomic<bool> &Abort, const std::vector<int> &vSeeds,
 		const std::vector<unsigned char> *pStopAt, int *pStopState,
-		std::vector<int> *pvDistance, std::vector<int> *pvNext);
+		std::vector<int> *pvDistance, std::vector<int> *pvNext, int StopFlags = -1, int StopFrozen = -1);
 	static bool TravelField(const CGrid &Grid, const std::atomic<bool> &Abort, std::vector<int> *pvTravel,
 		std::vector<int> *pvNext);
 	static std::vector<int> Trace(const CGrid &Grid, const std::vector<int> &vNext, int Start, int Stride,
-		const std::vector<unsigned char> *pStopAt = nullptr);
+		const std::vector<unsigned char> *pStopAt = nullptr, int *pEndState = nullptr, std::vector<int> *pvStates = nullptr);
 	/** The state a tee standing on this start tile is in: its freeze state and its checkpoint. */
 	static int StartState(const CGrid &Grid, int Cell);
 	/**

@@ -5120,6 +5120,8 @@ void CGameClient::LoadMapSettings()
 	m_MapMovingTiles = false;
 	m_MapQStopaGivesDj = false;
 	m_MapQuadFreezePathOff = false;
+	m_vMapSwitchOpen.clear();
+	m_MapSoloServer = false;
 	// FoxNet>
 
 	// Reset Tunezones
@@ -5164,6 +5166,11 @@ void CGameClient::LoadMapSettings()
 			// Turned off by the map, since the server's own default is on
 			if(str_find_nocase(pNext, "sv_quad_freeze_path 0"))
 				m_MapQuadFreezePathOff = true;
+			// Read for finish prediction, which has to know which doors start open
+			if(const char *pSwitch = str_startswith_nocase(pNext, "switch_open "))
+				m_vMapSwitchOpen.push_back(str_toint(pSwitch));
+			if(str_find_nocase(pNext, "sv_solo_server 1"))
+				m_MapSoloServer = true;
 			// FoxNet>
 
 			int StrSize = str_length(pNext) + 1;

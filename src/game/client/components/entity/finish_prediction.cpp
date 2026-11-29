@@ -67,7 +67,65 @@ static constexpr int gs_FrozenDriftCost = 1000;
 // Waiting a freeze out where no unfreeze tile is in reach. Flat, and not large: a tee thaws by
 // itself in a few seconds, so this is the time that costs, which is worth some tens of tiles
 // however hard the route is trying to stay dry.
+//
+// And only on the ground. A frozen tee in mid-air falls until it lands or reaches an unfreeze
+// tile; letting it wait there instead was the cheapest way past every one-tile freeze wall. On
+// Afternight nine of thirteen crossings thawed on the very next tile, in open air, and the route
+// never needed the unfreeze tile the map puts beside each wall.
 static constexpr int gs_ThawCost = 4000;
+// What one tile of climbing costs a frozen tee, in freeze crossings. A frozen tee cannot steer,
+// so it only rises on momentum it had before freezing, and a route that needs it to climb is
+// almost always one that should have crossed higher and dropped. Charged rather than forbidden,
+// so a map whose only way on is a frozen climb (a teammate's hook) still has a route.
+static constexpr int gs_FrozenRiseFreezes = 1;
+// And what one tile of level travel costs it, on top of gs_FrozenDriftCost. A frozen tee does
+// carry sideways on momentum, but only for a few tiles before it has fallen as far; a glide of
+// fifty tiles across open air is not a thing it does. Falling diagonally is not charged.
+static constexpr int gs_FrozenSlideCost = 2000;
+// And what the sideways half of a diagonal costs it while falling, since a frozen tee has no air
+// control to drift with and only carries the momentum it froze with. Without it the frozen fall
+// down Afternight's x=934 shaft and a sideways glide out of it at row 41 were so nearly tied that
+// the route flipped between them with the freeze penalty: right at 200, wrong at 211. With it the
+// drawn route is matched to 98% at every penalty from 150 to 250.
+static constexpr int gs_FrozenDriftSideCost = 2000;
+// A tee that is already frozen and falls into more freeze does not notice it, so that step is not
+// charged as a freeze crossing. Without this a freeze-filled shaft, which on Afternight is the
+// way down, cost as much as walking through freeze and the route glided round it instead.
+//
+// Measured against a hand-drawn route of Afternight, as the share of the drawn tiles the route
+// keeps within three tiles of: 76% before any of the frozen-movement rules, 92% with the thaw and
+// climbing rules, 98% with this and the level charge -- and 91% with the level charge but not
+// this, so it is this one that does the work.
+static constexpr bool gs_FrozenFallIsFree = true;
+// How far above the bottom edge an open column counts as already lost to a frozen tee. Only the
+// last few rows: higher up, a frozen tee over an open column is usually passing over it (on a
+// two-player map, being carried), and Hush's intended route does exactly that. Marking whole
+// open columns cost Hush its refined route altogether. What this is for is the strip some maps
+// leave under their lowest floor -- Hush has two rows of air below a freeze floor -- which a
+// frozen tee falls into and then out of the map.
+static constexpr int gs_BottomlessReach = 8;
+// How high a grenade launch carries a tee, in tiles. Chaining four grenades gets a tee about
+// fifty tiles up, which is what Hush's intended route does at x=716, through fifty tiles of
+// freeze. A launch is a move of its own rather than a cheaper frozen climb: when a tee holding a
+// grenade was simply allowed to climb frozen, it climbed anywhere, hundreds of tiles at a time.
+static constexpr int gs_GrenadeLaunchReach = 50;
+// And what firing one costs on top of the height and the freeze it passes, so a launch is not
+// taken where walking would do
+static constexpr int gs_GrenadeLaunchCost = 20 * gs_StepCost;
+// How many of the tee's flags the search tracks at most, a grenade and door switches together.
+// Each one doubles the search, so this is a cap on how much a map with a lot of switches can ask
+// for; the doors past it are left open. See CGrid::m_FlagStates.
+static constexpr int gs_MaxFlagBits = 3;
+// How high a thawed tee gets off the ground by jumping, in tiles: about five and a half for the
+// ground jump and four and a half more for the air jump at default tuning
+static constexpr int gs_JumpReach = 10;
+// And how far its hook reaches, in tiles: the default hook_length of 380 units, about twelve
+static constexpr int gs_HookReach = 12;
+// What climbing a tile costs a thawed tee with neither of those in reach, in freeze crossings,
+// on a solo map; a frozen tee pays it too. See CFinishPrediction::RiseSupport. Three, measured
+// against a hand-drawn route of HyperEdge: one left a twenty-tile climb through open air cheaper
+// than the way round (51% of the drawn route), three and up give 72%.
+static constexpr int gs_UnsupportedRiseFreezes = 3;
 // An edge skip costs this many freeze crossings per hazardous side. Two, because threading the
 // exact point where two tiles meet is harder than walking into freeze that at least has an
 // unfreeze tile somewhere after it, and a squeeze with freeze on both sides pays it twice.
@@ -322,6 +380,7 @@ bool CFinishPrediction::BuildGrid(CGrid *pGrid) const
 	pGrid->m_Width = Width;
 	pGrid->m_Height = Height;
 	pGrid->m_FreezePenalty = std::max(1, g_Config.m_ClFinishPredictionFreezePenalty);
+	pGrid->m_Solo = GameClient()->MapSoloServer();
 	pGrid->m_TeleporterBias = std::max(0, g_Config.m_ClFinishPredictionTeleporterBias);
 	pGrid->m_vInfo.assign(Cells, 0);
 	pGrid->m_vBlocked.assign(Cells, 0);
@@ -350,6 +409,8 @@ bool CFinishPrediction::BuildGrid(CGrid *pGrid) const
 
 		if(Game == TILE_SOLID || Game == TILE_NOHOOK)
 			Info |= TILEINFO_SOLID;
+		if(Game == TILE_SOLID)
+			Info |= TILEINFO_HOOKABLE;
 		if(Game == TILE_DEATH || Front == TILE_DEATH)
 			Info |= TILEINFO_DEATH;
 		if(Game == TILE_FREEZE || Front == TILE_FREEZE || Game == TILE_LFREEZE || Front == TILE_LFREEZE)
@@ -630,6 +691,194 @@ bool CFinishPrediction::BuildGrid(CGrid *pGrid) const
 		}
 	}
 
+	// The tee's flags: what it carries and which doors are open. See CGrid::m_FlagStates.
+	{
+		const CSwitchTile *pSwitch = pCollision->SwitchLayer();
+
+		// Grenade pickups and the shields that take them away. Pickups can sit in the game, front
+		// or switch layer -- Hush's is in the switch layer -- and all three hold the same entity
+		// numbers. A switched pickup is taken to be on.
+		enum
+		{
+			PICKUP_GRENADE = 1,
+			PICKUP_DISARM = 2,
+		};
+		std::vector<unsigned char> vPickup(Cells, 0);
+		bool AnyNinja = false;
+		for(int Cell = 0; Cell < Cells; Cell++)
+		{
+			for(const int Index : {(int)pGame[Cell].m_Index, pFront ? (int)pFront[Cell].m_Index : 0, pSwitch ? (int)pSwitch[Cell].m_Type : 0})
+			{
+				AnyNinja = AnyNinja || Index == ENTITY_OFFSET + ENTITY_POWERUP_NINJA;
+				if(Index == ENTITY_OFFSET + ENTITY_WEAPON_GRENADE)
+					vPickup[Cell] |= PICKUP_GRENADE;
+				else if(Index == ENTITY_OFFSET + ENTITY_ARMOR_1 || Index == ENTITY_OFFSET + ENTITY_ARMOR_GRENADE)
+					vPickup[Cell] |= PICKUP_DISARM;
+			}
+		}
+		// A pickup is taken by touching it, not by standing in its tile, and mappers bury them in
+		// floors and walls: Hush's grenade is inside the floor of the room it is collected from.
+		// A buried one is handed to the open tiles beside it, where the tee touches it from.
+		for(int Cell = 0; Cell < Cells; Cell++)
+		{
+			if(!vPickup[Cell] || pGrid->Passable(Cell))
+				continue;
+			const int x = Cell % Width;
+			const int y = Cell / Width;
+			for(const auto &Step : gs_aaSteps)
+			{
+				const int Nx = x + Step[0];
+				const int Ny = y + Step[1];
+				if(Nx < 0 || Nx >= Width || Ny < 0 || Ny >= Height)
+					continue;
+				const int To = Ny * Width + Nx;
+				if(pGrid->Passable(To))
+					vPickup[To] |= vPickup[Cell] << 4;
+			}
+		}
+		bool AnyGrenade = false;
+		for(auto &Pickup : vPickup)
+		{
+			Pickup = (Pickup | (Pickup >> 4)) & 0xf;
+			AnyGrenade = AnyGrenade || (Pickup & PICKUP_GRENADE);
+		}
+
+		// Doors, and the switch tiles that open and close them, all on the switch layer under a
+		// switch number. A door blocks while its number is active, and every number starts
+		// active unless the map's settings open it; a switch-close tile deactivates it and so
+		// opens its doors, a switch-open tile closes them again. A timed one is taken to stay
+		// the way it sets the switch, which is right for as long as the delay lasts.
+		//
+		// The door itself is laid out the way the server lays it: an entity tile with a length
+		// marker beside it, three, six or nine tiles long, running away from the marker's side
+		// until something solid stops it. See CDoor::ResetCollision and IGameController::OnEntity.
+		std::map<int, std::vector<int>> DoorCells;
+		std::map<int, std::vector<int>> Opens;
+		std::map<int, std::vector<int>> Closes;
+		if(pSwitch)
+		{
+			static constexpr int s_aaSides[8][2] = {{0, 1}, {1, 1}, {1, 0}, {1, -1}, {0, -1}, {-1, -1}, {-1, 0}, {-1, 1}};
+			for(int Cell = 0; Cell < Cells; Cell++)
+			{
+				const int Type = pSwitch[Cell].m_Type;
+				const int Number = pSwitch[Cell].m_Number;
+				if((Type == TILE_SWITCHCLOSE || Type == TILE_SWITCHTIMEDCLOSE) && Number > 0)
+					Opens[Number].push_back(Cell);
+				else if((Type == TILE_SWITCHOPEN || Type == TILE_SWITCHTIMEDOPEN) && Number > 0)
+					Closes[Number].push_back(Cell);
+				if(Type != ENTITY_OFFSET + ENTITY_DOOR || !pGrid->Passable(Cell))
+					continue;
+				const int x = Cell % Width;
+				const int y = Cell / Width;
+				for(int Side = 0; Side < 8; Side++)
+				{
+					const int Mx = x + s_aaSides[Side][0];
+					const int My = y + s_aaSides[Side][1];
+					if(Mx < 0 || Mx >= Width || My < 0 || My >= Height)
+						continue;
+					const int Marker = pSwitch[My * Width + Mx].m_Type - ENTITY_OFFSET;
+					if(Marker < ENTITY_LASER_SHORT || Marker > ENTITY_LASER_LONG)
+						continue;
+					const float Rotation = pi / 4 * Side;
+					const vec2 Direction(std::sin(Rotation), std::cos(Rotation));
+					const int Length = 32 * 3 + 32 * (Marker - ENTITY_LASER_SHORT) * 3;
+					const vec2 Center(x * 32.0f + 16.0f, y * 32.0f + 16.0f);
+					for(int Pixel = 0; Pixel < Length - 1; Pixel++)
+					{
+						const vec2 Pos = Center + Direction * (float)Pixel;
+						const int Tx = std::clamp(round_to_int(Pos.x) / 32, 0, Width - 1);
+						const int Ty = std::clamp(round_to_int(Pos.y) / 32, 0, Height - 1);
+						const int Tile = Ty * Width + Tx;
+						if(pGrid->Has(Tile, TILEINFO_SOLID))
+							break;
+						if(DoorCells[Number].empty() || DoorCells[Number].back() != Tile)
+							DoorCells[Number].push_back(Tile);
+					}
+				}
+			}
+		}
+
+		// One bit per thing worth tracking, as many as fit under the state ceiling, the grenade
+		// first. A door that can never change -- no switch reaches it -- needs no bit: it is
+		// simply open or simply shut.
+		const std::vector<int> &vOpenByDefault = GameClient()->MapSwitchOpen();
+		const auto OpenByDefault = [&](int Number) {
+			return std::find(vOpenByDefault.begin(), vOpenByDefault.end(), Number) != vOpenByDefault.end();
+		};
+		int Bits = 0;
+		const auto Fits = [&]() {
+			return Bits < gs_MaxFlagBits && (int64_t)Cells * 2 * pGrid->m_CheckpointLayers * (2 << Bits) <= (int64_t)gs_MaxStates;
+		};
+		const auto Change = [&](int Cell, int Set, int Clear) {
+			auto &[OldSet, OldClear] = pGrid->m_FlagChanges[Cell];
+			OldSet |= Set;
+			OldClear |= Clear;
+			pGrid->m_vInfo[Cell] |= TILEINFO_FLAGS;
+		};
+		if(AnyGrenade && Fits())
+		{
+			pGrid->m_GrenadeFlag = 1 << Bits++;
+			for(int Cell = 0; Cell < Cells; Cell++)
+			{
+				if(vPickup[Cell] & PICKUP_GRENADE)
+					Change(Cell, pGrid->m_GrenadeFlag, 0);
+				else if(vPickup[Cell] & PICKUP_DISARM)
+					Change(Cell, 0, pGrid->m_GrenadeFlag);
+			}
+		}
+		for(const auto &[Number, vCells] : DoorCells)
+		{
+			const bool StartsOpen = OpenByDefault(Number);
+			const bool CanChange = StartsOpen ? !Closes[Number].empty() : !Opens[Number].empty();
+			if(!CanChange || !Fits())
+			{
+				// Fixed for the whole run. A shut door is a wall a tee can stand on -- except
+				// on a map with a ninja, whose dash moves the tee without the move restrictions
+				// a door works through: Red-Solo has a comb of thirty-six shut doors that the
+				// ninja beside them is there to dash through, and walling it off cost the map
+				// its route. Past the state ceiling a door that could open is left open, which
+				// at worst routes through it as the search always used to.
+				if(!StartsOpen && !CanChange && !AnyNinja)
+					for(int Cell : vCells)
+						pGrid->m_vInfo[Cell] |= TILEINFO_SOLID;
+				continue;
+			}
+			const int Flag = 1 << Bits++;
+			pGrid->m_vDoorSwitches.emplace_back(Flag, Number);
+			for(int Cell : vCells)
+			{
+				pGrid->m_DoorFlagByCell[Cell] |= Flag;
+				pGrid->m_vInfo[Cell] |= TILEINFO_DOOR;
+			}
+			for(int Cell : Opens[Number])
+				Change(Cell, Flag, 0);
+			for(int Cell : Closes[Number])
+				Change(Cell, 0, Flag);
+			if(StartsOpen)
+				pGrid->m_InitialFlags |= Flag;
+		}
+		pGrid->m_FlagStates = 1 << Bits;
+	}
+
+	// Columns that are open all the way down. Walked bottom-up: a tile is bottomless while
+	// nothing beneath it, down to the edge, would catch a falling tee -- ground, a stopper, an
+	// unfreeze tile that would give it control back, or a teleporter that would take it away.
+	// The bottom row's own m_vBlocked says it cannot move down, but that is the map edge talking,
+	// and the game reads the edge row again below it, so it is left out.
+	for(int x = 0; x < Width; x++)
+	{
+		bool Open = true;
+		for(int y = Height - 1; y >= 0; y--)
+		{
+			const int Cell = y * Width + x;
+			if(pGrid->Has(Cell, TILEINFO_SOLID | TILEINFO_UNFREEZE | TILEINFO_TELEIN | TILEINFO_TRAP) ||
+				(y < Height - 1 && (pGrid->m_vBlocked[Cell] & CANTMOVE_DOWN)))
+				Open = false;
+			if(Open && Height - 1 - y < gs_BottomlessReach)
+				pGrid->m_vInfo[Cell] |= TILEINFO_BOTTOMLESS;
+		}
+	}
+
 	// In number order, and only the ones a tee could stand on: a checkpoint buried in a wall
 	// would make its leg unroutable and cost the whole route.
 	for(const auto &[Number, vCells] : TimeCheckpoints)
@@ -813,7 +1062,7 @@ bool CFinishPrediction::Coarse(const CGrid &Grid, const std::atomic<bool> &Abort
  */
 bool CFinishPrediction::Refine(const CGrid &Grid, const std::atomic<bool> &Abort, const std::vector<int> &vSeeds,
 	const std::vector<unsigned char> *pStopAt, int *pStopState,
-	std::vector<int> *pvDistance, std::vector<int> *pvNext)
+	std::vector<int> *pvDistance, std::vector<int> *pvNext, int StopFlags, int StopFrozen)
 {
 	if(pStopState)
 		*pStopState = -1;
@@ -828,8 +1077,11 @@ bool CFinishPrediction::Refine(const CGrid &Grid, const std::atomic<bool> &Abort
 	// The checkpoint dimension: one layer per distinct checkout number, plus layer 0 for a tee
 	// that has touched no checkpoint yet. A map without the mechanic has one layer and every
 	// state index below collapses back to what it was, at no cost to anything.
-	const int Layers = std::max(1, Grid.m_CheckpointLayers);
-	const bool Checkpoints = Layers > 1;
+	const bool Checkpoints = Grid.m_CheckpointLayers > 1;
+	// And the flag dimension on top of it, so a layer is a checkpoint group and a flag state
+	// together. See CGrid::m_FlagStates.
+	const int FlagStates = std::max(1, Grid.m_FlagStates);
+	const int Layers = std::max(1, Grid.m_CheckpointLayers) * FlagStates;
 	// Relative to freeze, so it follows the penalty the player set rather than drifting away
 	// from it
 	const int TrapEnterCost = TeleEnterCost + gs_TrapDeathFreezes * FreezeEnterCost;
@@ -844,6 +1096,65 @@ bool CFinishPrediction::Refine(const CGrid &Grid, const std::atomic<bool> &Abort
 	const int NoWalkIn = TILEINFO_TELEIN | TILEINFO_TRAP;
 	const auto EdgeSkipCost = [&](int SideA, int SideB) {
 		return HazardSides(Grid, SideA, SideB) * gs_EdgeSkipMultiplier * FreezeEnterCost;
+	};
+	const int FrozenRiseCost = gs_FrozenRiseFreezes * FreezeEnterCost;
+	// Read forwards: what a frozen tee pays on top of the step for its direction. Climbing is
+	// charged heavily, travelling level is charged a little, and falling, which is what a frozen
+	// tee does by itself, is not charged at all -- not even into more freeze, so the freeze
+	// surcharge that cell carries is handed back. Deep freeze keeps the difference.
+	//
+	// Only straight down, though. A frozen tee has no air control to drift with, and with the
+	// refund on diagonals too the route slid sideways through whole blocks of freeze: on Motus it
+	// cut ten tiles diagonally through one rather than go round it, as the map's way does.
+	const auto FrozenExtra = [&](int Cell, int Dy, bool Diagonal) {
+		if(Dy < 0)
+			return FrozenRiseCost;
+		if(Dy == 0)
+			return gs_FrozenSlideCost;
+		if(Diagonal)
+			return gs_FrozenDriftSideCost;
+		return gs_FrozenFallIsFree && Grid.Has(Cell, TILEINFO_FREEZE) && !Grid.Has(Cell, TILEINFO_DEEP) ? -FreezeEnterCost : 0;
+	};
+	// Whether a tee on this cell is standing on something rather than falling past it. The bottom
+	// edge of the map is not ground: the game reads the edge row again below it, so a tee over
+	// air there keeps falling out of the map. Counting it as a floor gave Hush a thaw on the
+	// bottom row a dozen times over, each one a frozen tee resetting itself on the border.
+	const auto Grounded = [&](int Cell) {
+		const int Below = Cell + Width;
+		// Checked before m_vBlocked, which marks the bottom row as unable to move down
+		if(Below >= Cells)
+			return false;
+		return Grid.Has(Below, TILEINFO_SOLID) || (Grid.m_vBlocked[Cell] & CANTMOVE_DOWN);
+	};
+	// What a thawed tee pays to climb, or travel level, into a tile: nothing where it could have
+	// jumped or hooked to get there, a few freeze crossings where it could do neither. See
+	// RiseSupport. Judged on the tile arrived at, not the one left: judged on the one left, a
+	// step up from a supported tile was free and a step down always is, so the route crossed open
+	// air by bobbing up and down a tile at a time -- the zig-zags Motus and HyperEdge grew.
+	const int UnsupportedRiseCost = gs_UnsupportedRiseFreezes * FreezeEnterCost;
+	// A tee holding a grenade climbs off its own explosions wherever it is
+	const auto UnsupportedRise = [&](int To, int Flags) {
+		if(Flags & Grid.m_GrenadeFlag)
+			return 0;
+		return (size_t)To < Grid.m_vRiseSupport.size() && !Grid.m_vRiseSupport[To] ? UnsupportedRiseCost : 0;
+	};
+	// Level travel into such a tile pays less, and has to: at most half of what a climb pays,
+	// since a step down is free and a step up followed by a step down must never come out
+	// cheaper than two level steps. With the two equal, the route did exactly that, all the way
+	// across a room on HyperEdge whose floor is freeze.
+	const auto UnsupportedLevel = [&](int To, int Flags) {
+		return UnsupportedRise(To, Flags) / 3;
+	};
+	// And a frozen tee on a solo map pays it too. It can neither jump nor hook, so a climb, or
+	// level travel off the ground, is no more possible for it than for a thawed tee with nothing
+	// to climb by. Without this, freezing itself became the cheap way up: Motus's route took a
+	// frozen stretch of nearly two hundred tiles once thawed climbing was charged.
+	const auto FrozenUnsupported = [&](int From, int Dy) {
+		if(Grid.m_vRiseSupport.empty())
+			return 0;
+		if(Dy < 0 || (Dy == 0 && !Grounded(From)))
+			return UnsupportedRiseCost;
+		return 0;
 	};
 	const size_t States = (size_t)Cells * 2 * Layers;
 	pvDistance->assign(States, -1);
@@ -872,7 +1183,9 @@ bool CFinishPrediction::Refine(const CGrid &Grid, const std::atomic<bool> &Abort
 		const int Group = Grid.Has(Finish, TILEINFO_CHECK) ? Grid.CheckGroup(Finish) : -1;
 		for(int Layer = 0; Layer < Layers; Layer++)
 		{
-			if(Group >= 0 && Group != Layer)
+			if(Group >= 0 && Group != Layer / FlagStates)
+				continue;
+			if(!Grid.FlagsFit(Finish, Layer % FlagStates))
 				continue;
 			for(int Frozen = 0; Frozen < 2; Frozen++)
 			{
@@ -905,9 +1218,19 @@ bool CFinishPrediction::Refine(const CGrid &Grid, const std::atomic<bool> &Abort
 		const int Cell = State % Cells;
 		const int Frozen = (State / Cells) % 2;
 		const int Layer = State / (Cells * 2);
+		const int Group = Layer / FlagStates;
+		const int Flags = Layer % FlagStates;
 
-		// Arrived where this leg was headed, by the cheapest way there is
-		if(pStopAt && (*pStopAt)[Cell])
+		// Arrived where this leg was headed, by the cheapest way there is -- with the flags the
+		// tee really has there, where the caller knows them, so a leg cannot begin with a
+		// grenade the tee never picked up or a door it never opened
+		//
+		// And frozen or not as the tee really is there, for the same reason: a leg that may begin
+		// in either state will begin frozen wherever that is cheaper, and a tee does not set off
+		// from the start line frozen. A freeze or unfreeze tile decides it whatever was asked.
+		const int WantFrozen = Grid.Has(Cell, TILEINFO_FREEZE) ? gs_StateFrozen : (Grid.Has(Cell, TILEINFO_UNFREEZE) ? gs_StateMobile : StopFrozen);
+		if(pStopAt && (*pStopAt)[Cell] && (StopFlags < 0 || Flags == Grid.ApplyFlags(Cell, StopFlags)) &&
+			(WantFrozen < 0 || Frozen == WantFrozen))
 		{
 			if(pStopState)
 				*pStopState = State;
@@ -924,15 +1247,24 @@ bool CFinishPrediction::Refine(const CGrid &Grid, const std::atomic<bool> &Abort
 			// way in, so that cell has no state in any other layer.
 			if(Grid.Has(From, TILEINFO_CHECK))
 			{
-				const int Group = Grid.CheckGroup(From);
-				if(Group >= 0 && Group != FromLayer)
+				const int FromGroup = Grid.CheckGroup(From);
+				if(FromGroup >= 0 && FromGroup != FromLayer / FlagStates)
 					return;
 			}
+			// Likewise a tee on a pickup, a shield or a switch has what that tile gives it, and a
+			// tee can only be in a door's tile while the door is open
+			if(!Grid.FlagsFit(From, FromLayer % FlagStates))
+				return;
 			// A tee on a freeze tile is frozen and a tee on an unfreeze tile is not, so the other
 			// half of those cells' states describes nothing and is left out. Reaching one is a
 			// dead end rather than a wrong answer, since nothing relaxes back out of it, but it
 			// is still half the queue on a map with a lot of freeze.
 			if(Grid.Has(From, FromFrozen == gs_StateMobile ? TILEINFO_FREEZE : TILEINFO_UNFREEZE))
+				return;
+			// A frozen tee over a bottomless column falls out of the map. Hush's bottom corridor
+			// is open to the edge, and without this the route froze once and slid along it for
+			// four hundred tiles rather than taking the map's own freeze-and-unfreeze way.
+			if(FromFrozen == gs_StateFrozen && Grid.Has(From, TILEINFO_BOTTOMLESS))
 				return;
 			const int Value = Distance + Cost;
 			if(Value > gs_MaxDistance)
@@ -948,8 +1280,10 @@ bool CFinishPrediction::Refine(const CGrid &Grid, const std::atomic<bool> &Abort
 		const bool Freezes = Grid.Has(Cell, TILEINFO_FREEZE);
 		const bool Unfreezes = Grid.Has(Cell, TILEINFO_UNFREEZE);
 
-		// Thawing in place, for the crossing that has no unfreeze tile to land on
-		if(Frozen == gs_StateMobile && !Freezes && !Unfreezes)
+		// Thawing in place, for the crossing that has no unfreeze tile to land on. Only where the
+		// tee has something to stand on: a frozen tee in the air falls, so it does not get to wait
+		// the freeze out where it is. See gs_ThawCost.
+		if(Frozen == gs_StateMobile && !Freezes && !Unfreezes && Grounded(Cell))
 			Relax(Cell, gs_StateFrozen, Layer, gs_ThawCost);
 
 		// Which states this cell can be stepped into from, and what the step costs. Freeze is
@@ -984,16 +1318,33 @@ bool CFinishPrediction::Refine(const CGrid &Grid, const std::atomic<bool> &Abort
 			continue;
 
 		// Every step keeps the tee's checkpoint, except the one onto a checkpoint tile: that
-		// sets it, so a tee out of any layer could have been the one that took it.
-		const int FirstLayer = CheckHere >= 0 ? 0 : Layer;
-		const int LastLayer = CheckHere >= 0 ? Layers - 1 : Layer;
-		const auto RelaxBoth = [&](int From, int Cost) {
-			for(int FromLayer = FirstLayer; FromLayer <= LastLayer; FromLayer++)
+		// sets it, so a tee out of any group could have been the one that took it. The flags
+		// the same way: a tile that changes some of them could have been reached with those
+		// bits either way, so the bits it touches are free in the step before it.
+		const int FirstGroup = CheckHere >= 0 ? 0 : Group;
+		const int LastGroup = CheckHere >= 0 ? Layers / FlagStates - 1 : Group;
+		int Touched = 0;
+		if(Grid.Has(Cell, TILEINFO_FLAGS))
+		{
+			const auto &[Set, Clear] = Grid.m_FlagChanges.at(Cell);
+			Touched = (Set | Clear) & (FlagStates - 1);
+		}
+		// FrozenCost is paid only by a tee that makes the step frozen, which is the one that
+		// cannot choose its direction, and MobileCost only by one that makes it thawed
+		const auto RelaxBoth = [&](int From, int Cost, int FrozenCost = 0, int MobileCost = 0) {
+			for(int FromGroup = FirstGroup; FromGroup <= LastGroup; FromGroup++)
 			{
-				if(FromMobile)
-					Relax(From, gs_StateMobile, FromLayer, Cost);
-				if(FromFrozen)
-					Relax(From, gs_StateFrozen, FromLayer, Cost);
+				// Every subset of the touched bits, the usual walk down from the full mask
+				for(int Sub = Touched;; Sub = (Sub - 1) & Touched)
+				{
+					const int FromLayer = FromGroup * FlagStates + ((Flags & ~Touched) | Sub);
+					if(FromMobile)
+						Relax(From, gs_StateMobile, FromLayer, Cost + MobileCost);
+					if(FromFrozen)
+						Relax(From, gs_StateFrozen, FromLayer, Cost + FrozenCost);
+					if(Sub == 0)
+						break;
+				}
 			}
 		};
 
@@ -1001,9 +1352,9 @@ bool CFinishPrediction::Refine(const CGrid &Grid, const std::atomic<bool> &Abort
 		// holding, so in this layer it is this cell that every trap leads to -- but only the
 		// traps this group's own checkpoint tiles stand next to are taken, which is what keeps
 		// the whole map from collapsing into "walk to the nearest kill tile". See gs_TrapReach.
-		if(Checkpoints && Grid.Has(Cell, TILEINFO_CHECKOUT) && Grid.CheckoutGroup(Cell) == Layer)
+		if(Checkpoints && Grid.Has(Cell, TILEINFO_CHECKOUT) && Grid.CheckoutGroup(Cell) == Group)
 		{
-			if(const auto Found = Grid.m_TrapsByGroup.find(Layer); Found != Grid.m_TrapsByGroup.end())
+			if(const auto Found = Grid.m_TrapsByGroup.find(Group); Found != Grid.m_TrapsByGroup.end())
 			{
 				for(int Trap : Found->second)
 					RelaxBoth(Trap, TrapEnterCost + Surcharge);
@@ -1019,6 +1370,44 @@ bool CFinishPrediction::Refine(const CGrid &Grid, const std::atomic<bool> &Abort
 			}
 		}
 
+		// A grenade launch: a thawed tee holding a grenade jumps off its own explosions and goes
+		// straight up, through freeze if there is any, and arrives here frozen if the last of
+		// freeze or unfreeze it passed was freeze. Read backwards, that is a scan down the column
+		// for the cells it could have been launched from. Only launches that pass through freeze
+		// are added: through open air the ordinary steps already climb. See gs_GrenadeLaunchReach.
+		if(Flags & Grid.m_GrenadeFlag)
+		{
+			// Whether the tee arrives frozen is settled by the first freeze or unfreeze tile
+			// below the arrival point, the arrival tile included
+			int Settled = Freezes ? gs_StateFrozen : (Unfreezes ? gs_StateMobile : -1);
+			bool ThroughFreeze = Freezes;
+			int Above = Cell;
+			for(int Rise = 1; Rise <= gs_GrenadeLaunchReach; Rise++)
+			{
+				const int From = Above + Width;
+				if(From >= Cells || !Grid.Passable(From) || (Grid.m_vBlocked[From] & CANTMOVE_UP))
+					break;
+				// Launched from here: the tee stands on it thawed, so not on freeze, and not on
+				// an entrance, which would have taken it away first
+				const int Arrives = Settled < 0 ? gs_StateMobile : Settled;
+				if(ThroughFreeze && Arrives == Frozen && !Grid.Has(From, TILEINFO_FREEZE | NoWalkIn))
+				{
+					const int Cost = Rise * gs_StepCost + gs_GrenadeLaunchCost + FreezeEnterCost;
+					for(int FromGroup = FirstGroup; FromGroup <= LastGroup; FromGroup++)
+						Relax(From, gs_StateMobile, FromGroup * FlagStates + Flags, Cost);
+				}
+				// Passing through From on the way up
+				if(Grid.Has(From, TILEINFO_TELEIN | TILEINFO_TRAP))
+					break;
+				if(Settled < 0 && Grid.Has(From, TILEINFO_FREEZE))
+					Settled = gs_StateFrozen;
+				else if(Settled < 0 && Grid.Has(From, TILEINFO_UNFREEZE))
+					Settled = gs_StateMobile;
+				ThroughFreeze = ThroughFreeze || Grid.Has(From, TILEINFO_FREEZE);
+				Above = From;
+			}
+		}
+
 		const int x = Cell % Width;
 		const int y = Cell / Width;
 		for(const auto &Step : gs_aaSteps)
@@ -1030,7 +1419,8 @@ bool CFinishPrediction::Refine(const CGrid &Grid, const std::atomic<bool> &Abort
 			const int From = Ny * Width + Nx;
 			if(Grid.Has(From, NoWalkIn) || (Grid.m_vBlocked[From] & Step[2]))
 				continue;
-			RelaxBoth(From, gs_StepCost + Surcharge);
+			// Step[1] is the step's direction read forwards, so negative is upward
+			RelaxBoth(From, gs_StepCost + Surcharge, FrozenExtra(Cell, Step[1], false) + FrozenUnsupported(From, Step[1]), Step[1] < 0 ? UnsupportedRise(Cell, Flags) : (Step[1] == 0 ? UnsupportedLevel(Cell, Flags) : 0));
 		}
 
 		for(int Dx = -1; Dx <= 1; Dx += 2)
@@ -1064,7 +1454,7 @@ bool CFinishPrediction::Refine(const CGrid &Grid, const std::atomic<bool> &Abort
 				//
 				// Charged rather than forbidden, so the rare map that genuinely demands the skip
 				// still gets a route, after paying a long detour's worth for it.
-				RelaxBoth(From, gs_DiagonalCost + Surcharge + EdgeSkipCost(SideX, SideY));
+				RelaxBoth(From, gs_DiagonalCost + Surcharge + EdgeSkipCost(SideX, SideY), FrozenExtra(Cell, Dy, true) + FrozenUnsupported(From, Dy), Dy < 0 ? UnsupportedRise(Cell, Flags) : 0);
 			}
 		}
 	}
@@ -1229,9 +1619,11 @@ bool CFinishPrediction::TravelField(const CGrid &Grid, const std::atomic<bool> &
  * thaw edge's successor is on the cell it started from.
  */
 std::vector<int> CFinishPrediction::Trace(const CGrid &Grid, const std::vector<int> &vNext, int Start, int Stride,
-	const std::vector<unsigned char> *pStopAt)
+	const std::vector<unsigned char> *pStopAt, int *pEndState, std::vector<int> *pvStates)
 {
 	std::vector<int> vPath;
+	if(pvStates)
+		pvStates->clear();
 	// The distance strictly decreases along the trace, so no state repeats and this bound cannot
 	// be reached. Bailing out rather than asserting keeps a broken map from taking the client
 	// down with it.
@@ -1241,12 +1633,25 @@ std::vector<int> CFinishPrediction::Trace(const CGrid &Grid, const std::vector<i
 	{
 		const int Cell = State % Stride;
 		if(vPath.empty() || vPath.back() != Cell)
+		{
 			vPath.push_back(Cell);
+			if(pvStates)
+				pvStates->push_back(State);
+		}
+		else if(pvStates)
+			pvStates->back() = State;
 		if(pStopAt ? (*pStopAt)[Cell] != 0 : Grid.Has(Cell, TILEINFO_FINISH))
+		{
+			// The state the tee arrives in, so the next leg can begin in it
+			if(pEndState)
+				*pEndState = State;
 			break;
+		}
 		if(vPath.size() > Limit)
 		{
 			vPath.clear();
+			if(pvStates)
+				pvStates->clear();
 			break;
 		}
 		State = vNext[State];
@@ -1283,9 +1688,12 @@ int CFinishPrediction::StartState(const CGrid &Grid, int Cell)
 	// the field at the bare cell index asks about layer zero, which on those maps is the one
 	// layer the start does not have.
 	const int Frozen = Grid.Has(Cell, TILEINFO_FREEZE) ? gs_StateFrozen : gs_StateMobile;
-	int Layer = 0;
+	int Group = 0;
 	if(Grid.Has(Cell, TILEINFO_CHECK))
-		Layer = std::max(0, Grid.CheckGroup(Cell));
+		Group = std::max(0, Grid.CheckGroup(Cell));
+	// With what the map starts the tee with, and whatever the start tile itself changes
+	const int Flags = Grid.ApplyFlags(Cell, Grid.m_InitialFlags);
+	const int Layer = Group * std::max(1, Grid.m_FlagStates) + Flags;
 	return ((Layer * 2) + Frozen) * Grid.Cells() + Cell;
 }
 
@@ -1322,8 +1730,10 @@ int CFinishPrediction::StartStateIn(const CGrid &Grid, int Cell, const std::vect
 	const int Frozen = Grid.Has(Cell, TILEINFO_FREEZE) ? gs_StateFrozen : gs_StateMobile;
 	const int Cells = Grid.Cells();
 	int Best = -1;
-	for(int Layer = 1; Layer < std::max(1, Grid.m_CheckpointLayers); Layer++)
+	const int Flags = Grid.ApplyFlags(Cell, Grid.m_InitialFlags);
+	for(int Group = 1; Group < std::max(1, Grid.m_CheckpointLayers); Group++)
 	{
+		const int Layer = Group * std::max(1, Grid.m_FlagStates) + Flags;
 		const int State = ((Layer * 2) + Frozen) * Cells + Cell;
 		if((size_t)State >= vDistance.size() || vDistance[State] < 0)
 			continue;
@@ -1336,26 +1746,125 @@ int CFinishPrediction::StartStateIn(const CGrid &Grid, int Cell, const std::vect
 int CFinishPrediction::PickStart(const CGrid &Grid, const std::vector<int> &vRank, const std::vector<int> &vReachable,
 	bool Layered)
 {
-	int Start = -1;
-	int Best = -1;
-	for(int Candidate : Grid.m_vStarts)
+	// A start tile in freeze only where there is no other. Capping a start line with freeze at
+	// each end is common, and a tee does not begin a run standing in the cap: on Afternight the
+	// route set off from the frozen top end of the line and drifted eighteen tiles back behind
+	// the start to find somewhere to thaw.
+	for(const bool AllowFreeze : {false, true})
 	{
-		if(!Grid.Passable(Candidate) || vRank[Candidate] < 0)
-			continue;
-		const int State = Layered ? StartStateIn(Grid, Candidate, vReachable) : Candidate;
-		if(State < 0 || (size_t)State >= vReachable.size() || vReachable[State] < 0)
-			continue;
-		if(vRank[Candidate] > Best)
+		int Start = -1;
+		int Best = -1;
+		for(int Candidate : Grid.m_vStarts)
 		{
-			Best = vRank[Candidate];
-			Start = State;
+			if(!Grid.Passable(Candidate) || vRank[Candidate] < 0)
+				continue;
+			if(!AllowFreeze && Grid.Has(Candidate, TILEINFO_FREEZE))
+				continue;
+			const int State = Layered ? StartStateIn(Grid, Candidate, vReachable) : Candidate;
+			if(State < 0 || (size_t)State >= vReachable.size() || vReachable[State] < 0)
+				continue;
+			if(vRank[Candidate] > Best)
+			{
+				Best = vRank[Candidate];
+				Start = State;
+			}
+		}
+		if(Start >= 0)
+			return Start;
+	}
+	return -1;
+}
+
+/**
+ * Where a thawed tee can climb from.
+ *
+ * The search has no gravity: a tee that is not frozen can step upward anywhere for the price of a
+ * step. So a route could rise twenty tiles through open air, which is what HyperEdge's did to
+ * reach its door switch, while the real way there drops onto it from above. A tee climbs by
+ * jumping off the ground or by hooking something above it, so a cell is support where it has one
+ * of those within reach. A climb from anywhere else is charged in Refine, not forbidden, because
+ * a map can lift a tee by means the search does not know about.
+ *
+ * Done on the worker rather than in BuildGrid, since the hook half visits every cell within
+ * reach of every exposed hookable tile.
+ */
+void CFinishPrediction::RiseSupport(CGrid *pGrid)
+{
+	const int Width = pGrid->m_Width;
+	const int Height = pGrid->m_Height;
+	const int Cells = pGrid->Cells();
+	pGrid->m_vRiseSupport.clear();
+	// On a team map a teammate is something to stand on and to hook, and the climbs a pair makes
+	// that way are the route: Hush and its kind lost their routes to this. A solo map has nobody.
+	if(!pGrid->m_Solo)
+		return;
+	pGrid->m_vRiseSupport.assign(Cells, 0);
+
+	// Ground: somewhere a tee can sit, and jump from, close enough below. A tee is held up by
+	// whatever is under the edges of its body, while freeze only counts at its centre, so it can
+	// sit at the very edge of a solid tile with its centre over the gap or the freeze beside it.
+	// That edge seat is how HyperEdge's x=44 shaft is climbed, and counting only the tile straight
+	// below made the route take a climb through open air instead.
+	const auto Solid = [&](int x, int y) {
+		return x >= 0 && x < Width && y < Height && pGrid->Has(y * Width + x, TILEINFO_SOLID);
+	};
+	for(int x = 0; x < Width; x++)
+	{
+		int SinceSeat = gs_JumpReach + 1;
+		for(int y = Height - 1; y >= 0; y--)
+		{
+			const int Cell = y * Width + x;
+			if(pGrid->Has(Cell, TILEINFO_SOLID))
+			{
+				SinceSeat = gs_JumpReach + 1;
+				continue;
+			}
+			// The bottom row's m_vBlocked is the map edge, not ground
+			const bool Stopper = y < Height - 1 && (pGrid->m_vBlocked[Cell] & CANTMOVE_DOWN);
+			// An edge seat needs a ledge: the solid tile diagonally below has to have open space
+			// on top of it, or every tile beside a wall would be one and walls would be ladders
+			const auto Ledge = [&](int Side) { return Solid(x + Side, y + 1) && !Solid(x + Side, y); };
+			const bool Seat = !pGrid->Has(Cell, TILEINFO_FREEZE) &&
+					  (Solid(x, y + 1) || Ledge(-1) || Ledge(1) || Stopper);
+			SinceSeat = Seat ? 0 : SinceSeat + 1;
+			if(SinceSeat <= gs_JumpReach)
+				pGrid->m_vRiseSupport[Cell] = 1;
 		}
 	}
-	return Start;
+
+	// Hooks: every cell below an exposed hookable tile and within hook reach of it
+	const int Reach = gs_HookReach;
+	for(int Tile = 0; Tile < Cells; Tile++)
+	{
+		if(!pGrid->Has(Tile, TILEINFO_HOOKABLE))
+			continue;
+		const int Tx = Tile % Width;
+		const int Ty = Tile / Width;
+		bool Exposed = false;
+		for(const auto &Step : gs_aaSteps)
+		{
+			const int Nx = Tx + Step[0];
+			const int Ny = Ty + Step[1];
+			if(Nx >= 0 && Nx < Width && Ny >= 0 && Ny < Height && pGrid->Passable(Ny * Width + Nx))
+				Exposed = true;
+		}
+		if(!Exposed)
+			continue;
+		for(int Dy = 1; Dy <= Reach && Ty + Dy < Height; Dy++)
+		{
+			for(int Dx = -Reach; Dx <= Reach; Dx++)
+			{
+				if(Dx * Dx + Dy * Dy > Reach * Reach || Tx + Dx < 0 || Tx + Dx >= Width)
+					continue;
+				pGrid->m_vRiseSupport[(Ty + Dy) * Width + Tx + Dx] = 1;
+			}
+		}
+	}
 }
 
 void CFinishPrediction::Search(const std::shared_ptr<CJob> &pJob)
 {
+	RiseSupport(&pJob->m_Grid);
 	const CGrid &Grid = pJob->m_Grid;
 	const std::atomic<bool> &Abort = pJob->m_Abort;
 	const int Cells = Grid.Cells();
@@ -1369,6 +1878,8 @@ void CFinishPrediction::Search(const std::shared_ptr<CJob> &pJob)
 	}
 
 	std::vector<int> vPath;
+	// The search state at each node of vPath, for the flags the tee has there
+	std::vector<int> vPathStates;
 	std::vector<int> vTravelLeft;
 	std::vector<int> vTravelNext;
 	bool Fallback = false;
@@ -1394,8 +1905,15 @@ void CFinishPrediction::Search(const std::shared_ptr<CJob> &pJob)
 			std::vector<unsigned char> vFromFlags(Cells, 0);
 			std::vector<unsigned char> vToFlags(Cells, 0);
 			std::vector<int> vLegPath;
+			std::vector<int> vLegStates;
 			const size_t Groups = Grid.m_vvTimeCheckpoints.size() + 2;
 			bool Ok = true;
+			// The tee's flags where the leg begins: what the map starts it with, and after that
+			// whatever the previous leg arrived with. Without this a leg was free to begin in any
+			// flag state, so the route could set off holding a grenade it had never picked up.
+			int LegFlags = Grid.m_InitialFlags;
+			// And frozen or not the same way: thawed at the start, then as the last leg arrived
+			int LegFrozen = gs_StateMobile;
 			for(size_t Index = 0; Index + 1 < Groups && Ok; Index++)
 			{
 				const std::vector<int> &vFrom = Index == 0 ? Grid.m_vStarts : Grid.m_vvTimeCheckpoints[Index - 1];
@@ -1422,9 +1940,20 @@ void CFinishPrediction::Search(const std::shared_ptr<CJob> &pJob)
 					if(Attempt == 0)
 						vFromFlags[vLegPath.back()] = 1;
 					else
+					{
+						// The first leg sets off from a start tile that is not freeze where
+						// there is one, for the same reason as in PickStart
+						bool Dry = false;
+						if(Index == 0)
+							for(int Cell : vFrom)
+								Dry = Dry || (Grid.Passable(Cell) && !Grid.Has(Cell, TILEINFO_FREEZE));
 						for(int Cell : vFrom)
-							vFromFlags[Cell] = 1;
-					Found = Refine(Grid, Abort, vTo, &vFromFlags, &StopState, &vDistance, &vNext) && StopState >= 0;
+							if(!Dry || !Grid.Has(Cell, TILEINFO_FREEZE))
+								vFromFlags[Cell] = 1;
+					}
+					Found = Refine(Grid, Abort, vTo, &vFromFlags, &StopState, &vDistance, &vNext,
+							Grid.m_FlagStates > 1 ? LegFlags : -1, LegFrozen) &&
+						StopState >= 0;
 				}
 				if(!Found)
 				{
@@ -1442,19 +1971,28 @@ void CFinishPrediction::Search(const std::shared_ptr<CJob> &pJob)
 							UsableStarts++;
 					}
 				}
-				const std::vector<int> vStep = Trace(Grid, vNext, StopState, Cells, &vToFlags);
+				int EndState = -1;
+				std::vector<int> vStepStates;
+				const std::vector<int> vStep = Trace(Grid, vNext, StopState, Cells, &vToFlags, &EndState, &vStepStates);
+				if(EndState >= 0)
+				{
+					LegFlags = (EndState / (Cells * 2)) % std::max(1, Grid.m_FlagStates);
+					LegFrozen = (EndState / Cells) % 2;
+				}
 				if(vStep.size() < 2)
 				{
 					Ok = false;
 					break;
 				}
 				// The legs meet on a shared cell, which belongs to the route once
-				vLegPath.insert(vLegPath.end(),
-					vStep.begin() + (vLegPath.empty() || vLegPath.back() != vStep.front() ? 0 : 1), vStep.end());
+				const int Skip = vLegPath.empty() || vLegPath.back() != vStep.front() ? 0 : 1;
+				vLegPath.insert(vLegPath.end(), vStep.begin() + Skip, vStep.end());
+				vLegStates.insert(vLegStates.end(), vStepStates.begin() + Skip, vStepStates.end());
 			}
 			if(Ok && vLegPath.size() >= 2)
 			{
 				vPath = std::move(vLegPath);
+				vPathStates = std::move(vLegStates);
 				Legs = (int)Grid.m_vvTimeCheckpoints.size();
 			}
 			else
@@ -1476,7 +2014,7 @@ void CFinishPrediction::Search(const std::shared_ptr<CJob> &pJob)
 					UsableStarts++;
 			}
 			if(Start >= 0)
-				vPath = Trace(Grid, vNext, Start, Cells);
+				vPath = Trace(Grid, vNext, Start, Cells, nullptr, nullptr, &vPathStates);
 		}
 		if(vPath.size() < 2)
 		{
@@ -1486,7 +2024,7 @@ void CFinishPrediction::Search(const std::shared_ptr<CJob> &pJob)
 			Fallback = true;
 			Start = PickStart(Grid, vCoarseDistance, vCoarseDistance, false);
 			if(Start >= 0)
-				vPath = Trace(Grid, vCoarseNext, Start % Cells, Cells);
+				vPath = Trace(Grid, vCoarseNext, Start % Cells, Cells, nullptr, nullptr, &vPathStates);
 		}
 		if(!TravelField(Grid, Abort, &vTravelLeft, &vTravelNext))
 		{
@@ -1512,6 +2050,18 @@ void CFinishPrediction::Search(const std::shared_ptr<CJob> &pJob)
 	pRoute->m_TotalFinishes = (int)Grid.m_vFinishes.size();
 	pRoute->m_CheckpointLayers = Grid.m_CheckpointLayers;
 	pRoute->m_TimeCheckpoints = Legs;
+	// The door flags at each node. The coarse fallback carries no flags and leaves them clear,
+	// which is right for it: it ignores doors altogether.
+	pRoute->m_vDoorSwitches = Grid.m_vDoorSwitches;
+	for(const auto &[Flag, Number] : Grid.m_vDoorSwitches)
+		pRoute->m_DoorMask |= Flag;
+	pRoute->m_InitialFlags = Grid.m_InitialFlags;
+	if(vPathStates.size() == vPath.size())
+	{
+		pRoute->m_vNodeFlags.reserve(vPath.size());
+		for(int State : vPathStates)
+			pRoute->m_vNodeFlags.push_back((unsigned char)(((State / (Cells * 2)) % std::max(1, Grid.m_FlagStates)) & pRoute->m_DoorMask));
+	}
 	pRoute->m_vPath.reserve(vPath.size());
 	pRoute->m_vArc.reserve(vPath.size());
 	pRoute->m_vNodeTravelLeft.reserve(vPath.size());
@@ -1650,9 +2200,13 @@ void CFinishPrediction::OnMapLoad()
 {
 	Discard();
 
+	// Not started here but on the next poll. The client runs the map's own settings only after
+	// every component's OnMapLoad, and the search reads some of them -- switch_open for which
+	// doors start open, sv_solo_server for whether a teammate can help a tee climb -- so started
+	// here it saw the previous map's. HyperEdge got a route that climbed straight up through open
+	// air in the client while the same search, given the right settings, went the right way.
 	m_SeenEnabled = g_Config.m_ClShowhudFinishPrediction != 0;
-	if(m_SeenEnabled)
-		StartSearch();
+	m_SearchPending = m_SeenEnabled;
 }
 
 void CFinishPrediction::StartSearch()
@@ -1695,6 +2249,7 @@ void CFinishPrediction::PollSettings()
 	if(Enabled != m_SeenEnabled)
 	{
 		m_SeenEnabled = Enabled;
+		m_SearchPending = false;
 		if(Enabled)
 			StartSearch();
 		else
@@ -1703,6 +2258,12 @@ void CFinishPrediction::PollSettings()
 	}
 	if(!Enabled)
 		return;
+	if(m_SearchPending)
+	{
+		m_SearchPending = false;
+		StartSearch();
+		return;
+	}
 
 	const int Penalty = std::max(1, g_Config.m_ClFinishPredictionFreezePenalty);
 	if(Penalty != m_SeenPenalty)
@@ -1940,13 +2501,45 @@ int CFinishPrediction::PlaceOnBranch(CTrack *pTrack, int Cell)
 	return NodeForArc(pTrack->m_PlacedArc);
 }
 
+int CFinishPrediction::DoorFlags(int ClientId)
+{
+	const CRoute *pRoute = m_pRoute.get();
+	if(!pRoute || pRoute->m_DoorMask == 0)
+		return -1;
+	// A door is shut while its switch is active, for the team whose switch states the server
+	// sends this client -- the watched tee's, which is the team being tracked. Before the first
+	// switch state has arrived the switches are as the map starts them.
+	(void)ClientId;
+	const int Team = std::clamp(GameClient()->SwitchStateTeam(), 0, NUM_DDRACE_TEAMS - 1);
+	const std::vector<SSwitchers> &vSwitchers = GameClient()->Switchers();
+	int Flags = 0;
+	for(const auto &[Flag, Number] : pRoute->m_vDoorSwitches)
+	{
+		const bool Open = Number >= 0 && Number < (int)vSwitchers.size() ? !vSwitchers[Number].m_aStatus[Team] : (pRoute->m_InitialFlags & Flag) != 0;
+		if(Open)
+			Flags |= Flag;
+	}
+	return Flags;
+}
+
 int CFinishPrediction::NodeAt(CTrack *pTrack, vec2 Pos)
 {
 	const CRoute *pRoute = m_pRoute.get();
-	const int x = round_to_int(Pos.x) / 32;
-	const int y = round_to_int(Pos.y) / 32;
-	if(x < 0 || x >= pRoute->m_Width || y < 0 || y >= pRoute->m_Height)
-		return -1;
+	// Only nodes the tee could be at with the doors as they are for it: on HyperEdge the way back
+	// to the finish runs past the start, behind a door, and until the switch opens it the nearest
+	// node there is not the tee's.
+	const bool CheckDoors = pTrack->m_DoorFlags >= 0 && pRoute->m_vNodeFlags.size() == pRoute->m_vPath.size();
+	const auto Fits = [&](int Node) {
+		return !CheckDoors || ((pRoute->m_vNodeFlags[Node] ^ pTrack->m_DoorFlags) & pRoute->m_DoorMask) == 0;
+	};
+	// A tee outside the map is placed on its edge. A map can be played from above its top row --
+	// HyperEdge's start is at the very top, and a jump from it leaves the map -- and the game
+	// reads the edge tiles again out there, so the edge cell under the tee is where it is as far
+	// as the route goes. Giving up instead showed no figure at all for as long as it was out.
+	Pos.x = std::clamp(Pos.x, 0.0f, pRoute->m_Width * 32.0f - 1.0f);
+	Pos.y = std::clamp(Pos.y, 0.0f, pRoute->m_Height * 32.0f - 1.0f);
+	const int x = std::clamp(round_to_int(Pos.x) / 32, 0, pRoute->m_Width - 1);
+	const int y = std::clamp(round_to_int(Pos.y) / 32, 0, pRoute->m_Height - 1);
 	const int Last = (int)pRoute->m_vPath.size() - 1;
 	const int Cell = y * pRoute->m_Width + x;
 
@@ -1968,6 +2561,8 @@ int CFinishPrediction::NodeAt(CTrack *pTrack, vec2 Pos)
 			float BestDistance = gs_TrackSnap * gs_TrackSnap;
 			for(int Node = First; Node <= End; Node++)
 			{
+				if(!Fits(Node))
+					continue;
 				const float Candidate = distance_squared(pRoute->m_vPath[Node], Pos);
 				if(Candidate < BestDistance)
 				{
@@ -1995,7 +2590,7 @@ int CFinishPrediction::NodeAt(CTrack *pTrack, vec2 Pos)
 			m_vColdStart.clear();
 			for(int Node = 0; Node <= Last; Node++)
 			{
-				if(distance_squared(pRoute->m_vPath[Node], Pos) < gs_TrackSnap * gs_TrackSnap)
+				if(Fits(Node) && distance_squared(pRoute->m_vPath[Node], Pos) < gs_TrackSnap * gs_TrackSnap)
 					m_vColdStart.push_back(Node);
 			}
 			const size_t Tried = std::min(gs_ColdStartTraces, m_vColdStart.size());
@@ -2033,7 +2628,7 @@ int CFinishPrediction::NodeAt(CTrack *pTrack, vec2 Pos)
 		// It used to be gated on the node table below as well, which it never reads, and that
 		// table is dropped whenever the field does not cover the whole route -- so on the maps
 		// where the field is patchy the branch was switched off for no reason at all.
-		if(const int Branch = PlaceOnBranch(pTrack, Cell); Branch >= 0)
+		if(const int Branch = PlaceOnBranch(pTrack, Cell); Branch >= 0 && Fits(Branch))
 			return Branch;
 
 		const int TravelLeft = pRoute->m_vTravelLeft[Cell];
@@ -2055,6 +2650,10 @@ int CFinishPrediction::NodeAt(CTrack *pTrack, vec2 Pos)
 			if(pTrack->m_BranchNode >= 0 && pTrack->m_BranchNode <= Last && Node < pTrack->m_BranchNode &&
 				pRoute->m_vArc[pTrack->m_BranchNode] - pRoute->m_vArc[Node] < pRoute->m_Length * gs_BranchSlack)
 				Node = pTrack->m_BranchNode;
+			// The distance field knows nothing of doors, so its node can be on the far side of
+			// one the tee has not opened; better no reading than that one
+			if(!Fits(Node))
+				return -1;
 			pTrack->m_PlacedArc = pRoute->m_vArc[Node];
 			return Node;
 		}
@@ -2369,6 +2968,7 @@ void CFinishPrediction::UpdateTrack(int ClientId, bool Started)
 			m_SnapProgress = true;
 	}
 
+	pTrack->m_DoorFlags = DoorFlags(ClientId);
 	const int Node = NodeAt(pTrack, Pos);
 	if(Node < 0)
 	{
