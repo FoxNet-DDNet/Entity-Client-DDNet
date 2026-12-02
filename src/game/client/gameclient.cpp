@@ -3612,6 +3612,7 @@ void CGameClient::CClientData::Reset()
 	m_PrevImprovedPredPos = vec2(0.0f, 0.0f);
 	m_ValidAntipingSmooth = false;
 	m_Uncertainty = 1.0f;
+	m_IsEntityClientUser = false;
 
 	if(m_pSkinInfo != nullptr)
 	{
