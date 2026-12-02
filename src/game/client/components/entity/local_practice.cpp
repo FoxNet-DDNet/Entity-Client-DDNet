@@ -1046,16 +1046,12 @@ void CLocalPractice::BeginConn(int Conn)
 	m_aHasRescuePos[Conn] = pChar != nullptr;
 	m_aHasLastTp[Conn] = false;
 
-	// Latched rather than zeroed: fire, next weapon and previous weapon are all press counters, so
-	// a zero on the way out reads as a burst of real actions rather than as nothing happening.
-	m_aLatchedInput[Conn] = GameClient()->m_Controls.m_aInputData[Conn];
-	m_aLatchedInput[Conn].m_Direction = 0;
-	m_aLatchedInput[Conn].m_Jump = 0;
-	m_aLatchedInput[Conn].m_Hook = 0;
-	// An odd counter means the button is being held. Left that way, a full auto weapon on the real
-	// tee fires for as long as practice lasts, so one release edge is sent and then nothing more.
-	if(m_aLatchedInput[Conn].m_Fire & 1)
-		m_aLatchedInput[Conn].m_Fire++;
+	// Everything held when practice starts stays held on the real tee until it ends: direction, jump,
+	// hook and fire alike. Nothing done in practice reaches the server, so the real tee carries on
+	// exactly as it was left rather than letting go of whatever it was doing. The tee not being
+	// controlled is fed from the dummy input, which is what the server has actually been getting
+	// for it; the controls' copy for that connection is not kept current.
+	m_aLatchedInput[Conn] = Conn == g_Config.m_ClDummy ? GameClient()->m_Controls.m_aInputData[Conn] : GameClient()->m_DummyInput;
 
 	// Whatever this tee did on the server before practice started is not something practice should
 	// report as having happened to it
