@@ -433,7 +433,7 @@ private:
 	void AddStaticEntity(int Index, int x, int y, int Layer, int Flags, int Number, CStaticIds &Ids);
 	void BeginConn(int Conn);
 	void EndConn(int Conn);
-	void ResyncCounters(int Conn);
+	void RestoreInput(int Conn);
 	void RemoveForeignEntities();
 	void TickPracticeWorld();
 	void StepWorld(CGameWorld &World, int Tick);

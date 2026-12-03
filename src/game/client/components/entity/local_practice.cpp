@@ -384,11 +384,11 @@ void CLocalPractice::Stop()
 {
 	if(!m_Active)
 		return;
-	// Before the world goes, so the outgoing counters are put back to what the server has been
-	// seeing rather than jumping by however many clicks practice absorbed
+	// Before the world goes, so the outgoing input is put back to what the server has been seeing
+	// all along rather than to whatever the keys did inside practice
 	for(int Conn = 0; Conn < NUM_DUMMIES; Conn++)
 		if(m_aSeeded[Conn])
-			ResyncCounters(Conn);
+			RestoreInput(Conn);
 	mem_zero(m_aSeeded, sizeof(m_aSeeded));
 	mem_zero(m_aWatchArmed, sizeof(m_aWatchArmed));
 	mem_zero(m_aHasStaticCenter, sizeof(m_aHasStaticCenter));
@@ -1076,31 +1076,42 @@ void CLocalPractice::EndConn(int Conn)
 	if(CCharacter *pChar = m_World.GetCharacterById(GameClient()->m_aLocalIds[Conn]))
 		pChar->Destroy();
 
-	ResyncCounters(Conn);
+	RestoreInput(Conn);
 }
 
-void CLocalPractice::ResyncCounters(int Conn)
+void CLocalPractice::RestoreInput(int Conn)
 {
-	// The server has been receiving the latched counters all along, while the client's own kept
-	// climbing with every click. Handing it the climbed values would land as a burst of presses --
-	// which is what made the real tee fire the moment practice was switched off. Bring them back
-	// down, keeping whichever parity the key is physically in so a held button stays held.
-	const auto Resync = [](int &Live, int Latched) {
-		Live = Latched + ((Live ^ Latched) & 1);
-	};
-
+	// Leaving practice picks up where the real tee was left, not where the keys are now: whatever
+	// was held going in is still held coming out, and whatever was let go inside practice has no
+	// say. The next press or release of a key takes over from there as usual. The counters matter
+	// as much as the held buttons -- the server has been getting the latched ones all along while
+	// the client's own kept climbing with every click, and handing it the climbed values would
+	// land as a burst of presses on the real tee.
+	CControls &Controls = GameClient()->m_Controls;
+	const CNetObj_PlayerInput &Latched = m_aLatchedInput[Conn];
 	CNetObj_PlayerInput *apInputs[] = {
-		&GameClient()->m_Controls.m_aInputData[Conn],
+		&Controls.m_aInputData[Conn],
+		// What the controls compare against to decide what changed, and what they fall back to
+		// while chat or a menu is open. Left at the live values, either would undo the restore.
+		&Controls.m_aLastData[Conn],
 		Conn == g_Config.m_ClDummy ? nullptr : &GameClient()->m_DummyInput,
 	};
 	for(CNetObj_PlayerInput *pInput : apInputs)
 	{
 		if(!pInput)
 			continue;
-		Resync(pInput->m_Fire, m_aLatchedInput[Conn].m_Fire);
-		Resync(pInput->m_NextWeapon, m_aLatchedInput[Conn].m_NextWeapon);
-		Resync(pInput->m_PrevWeapon, m_aLatchedInput[Conn].m_PrevWeapon);
+		pInput->m_Direction = Latched.m_Direction;
+		pInput->m_Jump = Latched.m_Jump;
+		pInput->m_Hook = Latched.m_Hook;
+		pInput->m_Fire = Latched.m_Fire;
+		pInput->m_WantedWeapon = Latched.m_WantedWeapon;
+		pInput->m_NextWeapon = Latched.m_NextWeapon;
+		pInput->m_PrevWeapon = Latched.m_PrevWeapon;
 	}
+	// Direction is rebuilt from these two on every input the controls send, so they are what
+	// actually carries it
+	Controls.m_aInputDirectionLeft[Conn] = Latched.m_Direction < 0;
+	Controls.m_aInputDirectionRight[Conn] = Latched.m_Direction > 0;
 }
 
 void CLocalPractice::CheckServerMoved()
