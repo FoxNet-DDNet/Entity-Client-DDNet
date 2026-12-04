@@ -252,6 +252,7 @@ void COutlines::OnRender()
 		// Hoisted: every tile of this row resolves to the same clamped row.
 		const uint16_t *pRow = &m_pTileInfo[(size_t)std::clamp(y, 0, Height - 1) * Width];
 		const float TileY = y * Scale;
+		const bool RowOutside = y < 0 || y >= Height;
 		for(int x = StartX; x < EndX; x++)
 		{
 			const uint16_t Info = pRow[std::clamp(x, 0, Width - 1)];
@@ -262,7 +263,21 @@ void COutlines::OnRender()
 			const COutlineConfig &Config = aConfigs[Type];
 			if(!Config.m_Used)
 				continue;
-			const unsigned Neighbors = Info >> NEIGHBOR_SHIFT;
+			unsigned Neighbors = Info >> NEIGHBOR_SHIFT;
+			// Past the map edge the border tile repeats forever, but the baked neighbourhood belongs
+			// to the border tile itself, whose inner neighbours are not this tile's. Resolve it with
+			// clamped lookups here instead; this only happens for the few tiles beyond the edge.
+			if(RowOutside || x < 0 || x >= Width)
+			{
+				Neighbors = 0;
+				for(int n = 0; n < 8; ++n)
+				{
+					const int Nx = std::clamp(x + NEIGHBOR_OFFSETS[n][0], 0, Width - 1);
+					const int Ny = std::clamp(y + NEIGHBOR_OFFSETS[n][1], 0, Height - 1);
+					if((m_pTileInfo[(size_t)Ny * Width + Nx] & TYPE_MASK) >= Type)
+						Neighbors |= 1u << n;
+				}
+			}
 			const auto Neighbor = [Neighbors](int Index) { return (Neighbors & (1u << Index)) != 0; };
 			const float OutlineWidth = Config.m_Width;
 			const float TileX = x * Scale;
