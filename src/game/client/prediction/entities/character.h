@@ -11,7 +11,6 @@
 #include <game/race_state.h>
 
 #include <bitset>
-
 #include <vector>
 
 class CQuadZones; // FoxNet
