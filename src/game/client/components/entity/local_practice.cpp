@@ -427,18 +427,19 @@ void CLocalPractice::RemoveForeignEntities()
 			pChar->Destroy();
 	}
 
-	CEntity *pNext = nullptr;
-	for(CEntity *pEnt = m_World.FindFirst(CGameWorld::ENTTYPE_PROJECTILE); pEnt; pEnt = pNext)
 	{
-		pNext = pEnt->TypeNext();
-		if(!IsLocalId(((CProjectile *)pEnt)->GetOwner()))
-			pEnt->Destroy();
+		CGameWorld::CEntityIterator Iterator(&m_World, CGameWorld::ENTTYPE_PROJECTILE);
+		Iterator.AllowEntityRemoval();
+		while(CProjectile *pProj = static_cast<CProjectile *>(Iterator.Next()))
+			if(!IsLocalId(pProj->GetOwner()))
+				pProj->Destroy();
 	}
-	for(CEntity *pEnt = m_World.FindFirst(CGameWorld::ENTTYPE_LASER); pEnt; pEnt = pNext)
 	{
-		pNext = pEnt->TypeNext();
-		if(!IsLocalId(((CLaser *)pEnt)->GetOwner()))
-			pEnt->Destroy();
+		CGameWorld::CEntityIterator Iterator(&m_World, CGameWorld::ENTTYPE_LASER);
+		Iterator.AllowEntityRemoval();
+		while(CLaser *pLaser = static_cast<CLaser *>(Iterator.Next()))
+			if(!IsLocalId(pLaser->GetOwner()))
+				pLaser->Destroy();
 	}
 }
 
@@ -701,20 +702,21 @@ void CLocalPractice::SeedStaticEntities()
 	// running through a map with nothing in it. The snapshot would not be enough even in view,
 	// since it carries where a beam currently ends but not the sweep that swings it, and nothing at
 	// all of a turret's firing clock.
-	CEntity *pNext = nullptr;
 	for(const int ClearType : {CGameWorld::ENTTYPE_PICKUP, CGameWorld::ENTTYPE_DRAGGER, CGameWorld::ENTTYPE_GUN, CGameWorld::ENTTYPE_LIGHT, CGameWorld::ENTTYPE_DOOR})
-		for(CEntity *pEnt = m_World.FindFirst(ClearType); pEnt; pEnt = pNext)
-		{
-			pNext = pEnt->TypeNext();
+	{
+		CGameWorld::CEntityIterator Iterator(&m_World, ClearType);
+		Iterator.AllowEntityRemoval();
+		while(CEntity *pEnt = Iterator.Next())
 			pEnt->Destroy();
-		}
+	}
 	// Only the map's bullets, which are the ownerless ones. A tee's own shots are in flight and
 	// have nothing to do with which part of the map has been built.
-	for(CEntity *pEnt = m_World.FindFirst(CGameWorld::ENTTYPE_PROJECTILE); pEnt; pEnt = pNext)
 	{
-		pNext = pEnt->TypeNext();
-		if(((CProjectile *)pEnt)->GetOwner() < 0)
-			pEnt->Destroy();
+		CGameWorld::CEntityIterator Iterator(&m_World, CGameWorld::ENTTYPE_PROJECTILE);
+		Iterator.AllowEntityRemoval();
+		while(CProjectile *pProj = static_cast<CProjectile *>(Iterator.Next()))
+			if(pProj->GetOwner() < 0)
+				pProj->Destroy();
 	}
 
 	mem_zero(m_aHasStaticCenter, sizeof(m_aHasStaticCenter));

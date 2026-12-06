@@ -10,6 +10,8 @@
 #include <game/quad_data.h>
 #include <game/race_state.h>
 
+#include <bitset>
+
 #include <vector>
 
 class CQuadZones; // FoxNet
@@ -159,8 +161,7 @@ public:
 
 private:
 	// weapon info
-	int m_aHitObjects[MAX_CLIENTS];
-	int m_NumObjectsHit;
+	std::bitset<MAX_CLIENTS> m_NinjaHitClients;
 
 	int m_LastWeapon;
 	int m_QueuedWeapon;

@@ -505,46 +505,55 @@ void CItems::OnRender()
 	// EClient: pulled out of the one call it used to be so that the practice world, which has no
 	// snapshot behind it and would otherwise draw nothing it fires, can go through the same path
 	auto RenderPredictedEntities = [&](CGameWorld *pWorld, const std::vector<SSwitchers> &vSwitchers, bool LocalWorld) {
-		for(auto *pProj = (CProjectile *)pWorld->FindFirst(CGameWorld::ENTTYPE_PROJECTILE); pProj; pProj = (CProjectile *)pProj->NextEntity())
 		{
-			if(!IsSuper && pProj->m_Number > 0 && pProj->m_Number < (int)vSwitchers.size() && !vSwitchers[pProj->m_Number].m_aStatus[SwitcherTeam] && (pProj->m_Explosive ? BlinkingProjEx : BlinkingProj))
-				continue;
-
-			CProjectileData Data = pProj->GetData();
-			RenderProjectile(&Data, pProj->GetId(), ScreenRectProjectile, LocalWorld);
-		}
-		for(CEntity *pEnt = pWorld->FindFirst(CGameWorld::ENTTYPE_LASER); pEnt; pEnt = pEnt->NextEntity())
-		{
-			auto *const pLaser = dynamic_cast<CLaser *>(pEnt);
-			if(!pLaser || pLaser->GetOwner() < 0 || !GameClient()->m_aClients[pLaser->GetOwner()].m_IsPredictedLocal)
-				continue;
-			CLaserData Data = pLaser->GetData();
-			if(!IsLaserInside(Data))
-				continue;
-			RenderLaser(&Data, true);
-		}
-		for(auto *pPickup = (CPickup *)pWorld->FindFirst(CGameWorld::ENTTYPE_PICKUP); pPickup; pPickup = (CPickup *)pPickup->NextEntity())
-		{
-			if(!IsSuper && pPickup->m_Layer == LAYER_SWITCH && pPickup->m_Number > 0 && pPickup->m_Number < (int)vSwitchers.size() && !vSwitchers[pPickup->m_Number].m_aStatus[SwitcherTeam] && BlinkingPickup)
-				continue;
-
-			// EClient: in the practice world these are the only pickups there are to draw. Most of
-			// them sit on a plain tile and so would never pass the test the real world uses to
-			// decide which of the two halves draws which, and the snapshot pass below leaves the
-			// server's alone for as long as practice runs.
-			if(!LocalWorld && !pPickup->InDDNetTile())
-				continue;
-			// A practice world covers far more map than a screen does, so unlike the handful the
-			// real world draws here these are worth culling
-			if(LocalWorld && !ScreenRectPickup.Inside(pPickup->m_Pos))
-				continue;
-
-			if(auto *pPrev = (CPickup *)pWorld->GetEntity(pPickup->GetId(), CGameWorld::ENTTYPE_PICKUP))
+			CGameWorld::CEntityIterator Iterator(pWorld, CGameWorld::ENTTYPE_PROJECTILE);
+			while(CProjectile *pProj = static_cast<CProjectile *>(Iterator.Next()))
 			{
-				CNetObj_Pickup Data, Prev;
-				pPickup->FillInfo(&Data);
-				pPrev->FillInfo(&Prev);
-				RenderPickup(&Prev, &Data, true, pPickup->Flags());
+				if(!IsSuper && pProj->m_Number > 0 && pProj->m_Number < (int)vSwitchers.size() && !vSwitchers[pProj->m_Number].m_aStatus[SwitcherTeam] && (pProj->m_Explosive ? BlinkingProjEx : BlinkingProj))
+					continue;
+
+				CProjectileData Data = pProj->GetData();
+				RenderProjectile(&Data, pProj->GetId(), ScreenRectProjectile, LocalWorld);
+			}
+		}
+		{
+			CGameWorld::CEntityIterator Iterator(pWorld, CGameWorld::ENTTYPE_LASER);
+			while(CEntity *pEnt = Iterator.Next())
+			{
+				auto *const pLaser = dynamic_cast<CLaser *>(pEnt);
+				if(!pLaser || pLaser->GetOwner() < 0 || !GameClient()->m_aClients[pLaser->GetOwner()].m_IsPredictedLocal)
+					continue;
+				CLaserData Data = pLaser->GetData();
+				if(!IsLaserInside(Data))
+					continue;
+				RenderLaser(&Data, true);
+			}
+		}
+		{
+			CGameWorld::CEntityIterator Iterator(pWorld, CGameWorld::ENTTYPE_PICKUP);
+			while(CPickup *pPickup = static_cast<CPickup *>(Iterator.Next()))
+			{
+				if(!IsSuper && pPickup->m_Layer == LAYER_SWITCH && pPickup->m_Number > 0 && pPickup->m_Number < (int)vSwitchers.size() && !vSwitchers[pPickup->m_Number].m_aStatus[SwitcherTeam] && BlinkingPickup)
+					continue;
+
+				// EClient: in the practice world these are the only pickups there are to draw. Most of
+				// them sit on a plain tile and so would never pass the test the real world uses to
+				// decide which of the two halves draws which, and the snapshot pass below leaves the
+				// server's alone for as long as practice runs.
+				if(!LocalWorld && !pPickup->InDDNetTile())
+					continue;
+				// A practice world covers far more map than a screen does, so unlike the handful the
+				// real world draws here these are worth culling
+				if(LocalWorld && !ScreenRectPickup.Inside(pPickup->m_Pos))
+					continue;
+
+				if(auto *pPrev = (CPickup *)pWorld->GetEntity(pPickup->GetId(), CGameWorld::ENTTYPE_PICKUP))
+				{
+					CNetObj_Pickup Data, Prev;
+					pPickup->FillInfo(&Data);
+					pPrev->FillInfo(&Prev);
+					RenderPickup(&Prev, &Data, true, pPickup->Flags());
+				}
 			}
 		}
 		// EClient: and the draggers, which the real world leaves to the snapshot entirely. Written
@@ -555,109 +564,124 @@ void CItems::OnRender()
 			// Doors come out of the world that owns them rather than out of pWorld, which is a copy
 			// and deliberately has none; see CLocalPractice::DoorWorld. They never move, so there
 			// is nothing a previous world would have interpolated anyway.
-			for(CEntity *pEnt = GameClient()->m_LocalPractice.DoorWorld()->FindFirst(CGameWorld::ENTTYPE_DOOR); pEnt; pEnt = pEnt->NextEntity())
 			{
-				auto *const pDoor = dynamic_cast<CDoor *>(pEnt);
-				if(!pDoor)
-					continue;
-				const bool Inactive = !IsSuper && pDoor->m_Number > 0 && pDoor->m_Number < (int)vSwitchers.size() && !vSwitchers[pDoor->m_Number].m_aStatus[SwitcherTeam];
+				CGameWorld::CEntityIterator Iterator(GameClient()->m_LocalPractice.DoorWorld(), CGameWorld::ENTTYPE_DOOR);
+				while(CEntity *pEnt = Iterator.Next())
+				{
+					auto *const pDoor = dynamic_cast<CDoor *>(pEnt);
+					if(!pDoor)
+						continue;
+					const bool Inactive = !IsSuper && pDoor->m_Number > 0 && pDoor->m_Number < (int)vSwitchers.size() && !vSwitchers[pDoor->m_Number].m_aStatus[SwitcherTeam];
 
-				CLaserData Data = {};
-				// A door whose switch is off, or that a super tee is looking at, is drawn as
-				// nothing: both ends collapse onto the door itself
-				Data.m_From = (Inactive || IsSuper) ? pDoor->m_Pos : pDoor->To();
-				Data.m_To = pDoor->m_Pos;
-				Data.m_StartTick = Client()->GameTick(g_Config.m_ClDummy);
-				Data.m_ExtraInfo = true;
-				Data.m_Owner = -1;
-				Data.m_Type = LASERTYPE_DOOR;
-				Data.m_SwitchNumber = pDoor->m_Number;
-				if(!IsLaserInside(Data))
-					continue;
-				RenderLaser(&Data);
+					CLaserData Data = {};
+					// A door whose switch is off, or that a super tee is looking at, is drawn as
+					// nothing: both ends collapse onto the door itself
+					Data.m_From = (Inactive || IsSuper) ? pDoor->m_Pos : pDoor->To();
+					Data.m_To = pDoor->m_Pos;
+					Data.m_StartTick = Client()->GameTick(g_Config.m_ClDummy);
+					Data.m_ExtraInfo = true;
+					Data.m_Owner = -1;
+					Data.m_Type = LASERTYPE_DOOR;
+					Data.m_SwitchNumber = pDoor->m_Number;
+					if(!IsLaserInside(Data))
+						continue;
+					RenderLaser(&Data);
+				}
 			}
-			for(CEntity *pEnt = pWorld->FindFirst(CGameWorld::ENTTYPE_DRAGGER); pEnt; pEnt = pEnt->NextEntity())
 			{
-				auto *const pDragger = dynamic_cast<CDragger *>(pEnt);
-				if(!pDragger)
-					continue;
-				if(!IsSuper && pDragger->m_Layer == LAYER_SWITCH && pDragger->m_Number > 0 && pDragger->m_Number < (int)vSwitchers.size() && !vSwitchers[pDragger->m_Number].m_aStatus[SwitcherTeam] && BlinkingDragger)
-					continue;
+				CGameWorld::CEntityIterator Iterator(pWorld, CGameWorld::ENTTYPE_DRAGGER);
+				while(CEntity *pEnt = Iterator.Next())
+				{
+					auto *const pDragger = dynamic_cast<CDragger *>(pEnt);
+					if(!pDragger)
+						continue;
+					if(!IsSuper && pDragger->m_Layer == LAYER_SWITCH && pDragger->m_Number > 0 && pDragger->m_Number < (int)vSwitchers.size() && !vSwitchers[pDragger->m_Number].m_aStatus[SwitcherTeam] && BlinkingDragger)
+						continue;
 
-				const CCharacter *pTarget = pWorld->GetCharacterById(pDragger->GetTargetId());
+					const CCharacter *pTarget = pWorld->GetCharacterById(pDragger->GetTargetId());
 
-				CLaserData Data = {};
-				Data.m_From = pDragger->m_Pos;
-				Data.m_To = pTarget ? pTarget->m_Pos : pDragger->m_Pos;
-				Data.m_StartTick = DraggerStartTick;
-				Data.m_ExtraInfo = true;
-				Data.m_Owner = -1;
-				Data.m_Type = LASERTYPE_DRAGGER;
-				Data.m_SwitchNumber = pDragger->m_Number;
-				Data.m_Subtype = (pDragger->GetIgnoreWalls() ? 1 : 0) | ((round_to_int(pDragger->GetStrength()) - 1) << 1);
-				if(!IsLaserInside(Data))
-					continue;
-				RenderLaser(&Data);
+					CLaserData Data = {};
+					Data.m_From = pDragger->m_Pos;
+					Data.m_To = pTarget ? pTarget->m_Pos : pDragger->m_Pos;
+					Data.m_StartTick = DraggerStartTick;
+					Data.m_ExtraInfo = true;
+					Data.m_Owner = -1;
+					Data.m_Type = LASERTYPE_DRAGGER;
+					Data.m_SwitchNumber = pDragger->m_Number;
+					Data.m_Subtype = (pDragger->GetIgnoreWalls() ? 1 : 0) | ((round_to_int(pDragger->GetStrength()) - 1) << 1);
+					if(!IsLaserInside(Data))
+						continue;
+					RenderLaser(&Data);
+				}
 			}
-			for(CEntity *pEnt = pWorld->FindFirst(CGameWorld::ENTTYPE_GUN); pEnt; pEnt = pEnt->NextEntity())
 			{
-				auto *const pGun = static_cast<CGun *>(pEnt);
-				const bool Inactive = !IsSuper && pGun->m_Number > 0 && pGun->m_Number < (int)vSwitchers.size() && !vSwitchers[pGun->m_Number].m_aStatus[SwitcherTeam];
-				if(Inactive && BlinkingGun)
-					continue;
+				CGameWorld::CEntityIterator Iterator(pWorld, CGameWorld::ENTTYPE_GUN);
+				while(CEntity *pEnt = Iterator.Next())
+				{
+					auto *const pGun = static_cast<CGun *>(pEnt);
+					const bool Inactive = !IsSuper && pGun->m_Number > 0 && pGun->m_Number < (int)vSwitchers.size() && !vSwitchers[pGun->m_Number].m_aStatus[SwitcherTeam];
+					if(Inactive && BlinkingGun)
+						continue;
 
-				CLaserData Data = {};
-				Data.m_From = pGun->m_Pos;
-				Data.m_To = pGun->m_Pos;
-				Data.m_StartTick = GunStartTick;
-				Data.m_ExtraInfo = true;
-				Data.m_Owner = -1;
-				Data.m_Type = LASERTYPE_GUN;
-				Data.m_SwitchNumber = pGun->m_Number;
-				Data.m_Subtype = (pGun->GetExplosive() ? 1 : 0) | (pGun->GetFreeze() ? 2 : 0);
-				if(!IsLaserInside(Data))
-					continue;
-				RenderLaser(&Data);
+					CLaserData Data = {};
+					Data.m_From = pGun->m_Pos;
+					Data.m_To = pGun->m_Pos;
+					Data.m_StartTick = GunStartTick;
+					Data.m_ExtraInfo = true;
+					Data.m_Owner = -1;
+					Data.m_Type = LASERTYPE_GUN;
+					Data.m_SwitchNumber = pGun->m_Number;
+					Data.m_Subtype = (pGun->GetExplosive() ? 1 : 0) | (pGun->GetFreeze() ? 2 : 0);
+					if(!IsLaserInside(Data))
+						continue;
+					RenderLaser(&Data);
+				}
 			}
-			for(CEntity *pEnt = pWorld->FindFirst(CGameWorld::ENTTYPE_LIGHT); pEnt; pEnt = pEnt->NextEntity())
 			{
-				auto *const pLight = static_cast<CLight *>(pEnt);
-				const bool Inactive = !IsSuper && pLight->m_Number > 0 && pLight->m_Number < (int)vSwitchers.size() && !vSwitchers[pLight->m_Number].m_aStatus[SwitcherTeam];
-				if(Inactive && BlinkingLight)
-					continue;
+				CGameWorld::CEntityIterator Iterator(pWorld, CGameWorld::ENTTYPE_LIGHT);
+				while(CEntity *pEnt = Iterator.Next())
+				{
+					auto *const pLight = static_cast<CLight *>(pEnt);
+					const bool Inactive = !IsSuper && pLight->m_Number > 0 && pLight->m_Number < (int)vSwitchers.size() && !vSwitchers[pLight->m_Number].m_aStatus[SwitcherTeam];
+					if(Inactive && BlinkingLight)
+						continue;
 
-				CLaserData Data = {};
-				// CLight::Snap sends the beam from where it ends back to the light, and collapses it
-				// onto the light itself while its switch is off or the tee is super
-				Data.m_From = (Inactive || IsSuper) ? pLight->m_Pos : pLight->To();
-				Data.m_To = pLight->m_Pos;
-				Data.m_StartTick = DraggerStartTick;
-				Data.m_ExtraInfo = true;
-				Data.m_Owner = -1;
-				Data.m_Type = LASERTYPE_FREEZE;
-				Data.m_SwitchNumber = pLight->m_Number;
-				if(!IsLaserInside(Data))
-					continue;
-				RenderLaser(&Data);
+					CLaserData Data = {};
+					// CLight::Snap sends the beam from where it ends back to the light, and collapses it
+					// onto the light itself while its switch is off or the tee is super
+					Data.m_From = (Inactive || IsSuper) ? pLight->m_Pos : pLight->To();
+					Data.m_To = pLight->m_Pos;
+					Data.m_StartTick = DraggerStartTick;
+					Data.m_ExtraInfo = true;
+					Data.m_Owner = -1;
+					Data.m_Type = LASERTYPE_FREEZE;
+					Data.m_SwitchNumber = pLight->m_Number;
+					if(!IsLaserInside(Data))
+						continue;
+					RenderLaser(&Data);
+				}
 			}
-			for(CEntity *pEnt = pWorld->FindFirst(CGameWorld::ENTTYPE_PLASMA); pEnt; pEnt = pEnt->NextEntity())
 			{
-				auto *const pPlasma = static_cast<CPlasma *>(pEnt);
+				CGameWorld::CEntityIterator Iterator(pWorld, CGameWorld::ENTTYPE_PLASMA);
+				while(CEntity *pEnt = Iterator.Next())
+				{
+					auto *const pPlasma = static_cast<CPlasma *>(pEnt);
 
-				CLaserData Data = {};
-				Data.m_From = pPlasma->m_Pos;
-				Data.m_To = pPlasma->m_Pos;
-				Data.m_StartTick = pPlasma->GetEvalTick();
-				Data.m_ExtraInfo = true;
-				Data.m_Owner = pPlasma->GetForClientId();
-				Data.m_Type = LASERTYPE_PLASMA;
-				Data.m_SwitchNumber = pPlasma->m_Number;
-				Data.m_Subtype = (pPlasma->GetExplosive() ? 1 : 0) | (pPlasma->GetFreeze() ? 2 : 0);
-				if(!IsLaserInside(Data))
-					continue;
-				// The only one of these whose start tick is this world's own, so the only one that
-				// has to be measured against the prediction clock rather than the server's
-				RenderLaser(&Data, true);
+					CLaserData Data = {};
+					Data.m_From = pPlasma->m_Pos;
+					Data.m_To = pPlasma->m_Pos;
+					Data.m_StartTick = pPlasma->GetEvalTick();
+					Data.m_ExtraInfo = true;
+					Data.m_Owner = pPlasma->GetForClientId();
+					Data.m_Type = LASERTYPE_PLASMA;
+					Data.m_SwitchNumber = pPlasma->m_Number;
+					Data.m_Subtype = (pPlasma->GetExplosive() ? 1 : 0) | (pPlasma->GetFreeze() ? 2 : 0);
+					if(!IsLaserInside(Data))
+						continue;
+					// The only one of these whose start tick is this world's own, so the only one that
+					// has to be measured against the prediction clock rather than the server's
+					RenderLaser(&Data, true);
+				}
 			}
 		}
 	};
