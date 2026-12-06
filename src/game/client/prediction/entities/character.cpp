@@ -1568,11 +1568,6 @@ void CCharacter::DDRacePostCoreTick()
 	{
 		HandleTiles(CurrentIndex);
 	}
-
-	// <FoxNet
-	if(m_InsideQuadFreeze)
-		Freeze();
-	// FoxNet>
 }
 
 bool CCharacter::Freeze(int Seconds)
