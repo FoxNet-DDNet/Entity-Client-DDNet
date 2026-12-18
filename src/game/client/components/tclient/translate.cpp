@@ -1195,7 +1195,10 @@ void CTranslate::OnRender()
 			Job.m_pTranslateResponse->m_Error = true;
 			str_copy(Job.m_pTranslateResponse->m_Text, aBuf);
 		}
-		Job.m_pLine->m_Time = Time;
+		// Only a manual translation keeps its line on screen longer. Auto ones keep the
+		// line's own fade timer, otherwise an older line can outlive the newer ones below it.
+		if(!Job.m_pTranslateResponse->m_Auto)
+			Job.m_pLine->m_Time = Time;
 		GameClient()->m_Chat.RebuildChat();
 		return true;
 	};
@@ -1216,6 +1219,9 @@ void CTranslate::AutoTranslate(CChat::CLine &Line)
 	if(!g_Config.m_EcTranslateAuto)
 		return;
 	if(Line.m_ClientId <= CChat::SERVER_MSG)
+		return;
+	// Outgoing whispers carry the recipient's id, so the local id check below misses them
+	if(Line.m_TeamNumber == TEAM_WHISPER_SEND)
 		return;
 	for(const int Id : GameClient()->m_aLocalIds)
 	{
