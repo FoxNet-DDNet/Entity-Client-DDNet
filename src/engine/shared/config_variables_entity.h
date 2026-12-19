@@ -346,7 +346,7 @@ MACRO_CONFIG_INT(ClChatMath, ec_chat_math, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAV
 // Chat Bubbles
 MACRO_CONFIG_INT(ClChatBubbles, ec_chat_bubbles, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show Chatbubbles above players")
 
-MACRO_CONFIG_INT(ClChatBubbleSize, ec_chat_bubble_size, 20, 15, 30, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Size of the chat bubble")
+MACRO_CONFIG_INT(ClChatBubbleSize, ec_chat_bubble_size, 20, 10, 30, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Size of the chat bubble")
 
 MACRO_CONFIG_INT(ClChatBubbleShowTime, ec_chat_bubble_showtime, 200, 200, 1000, CFGFLAG_CLIENT | CFGFLAG_SAVE, "How long to show the bubble for")
 MACRO_CONFIG_INT(ClChatBubbleFadeOut, ec_chat_bubble_fadeout, 35, 15, 100, CFGFLAG_CLIENT | CFGFLAG_SAVE, "How long it fades out")
