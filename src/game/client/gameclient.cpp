@@ -1960,6 +1960,9 @@ void CGameClient::OnNewSnapshot(bool DummySwapped)
 				if(pInfo->m_ClientId < MAX_CLIENTS && pInfo->m_ClientId == Item.m_Id)
 				{
 					m_aClients[pInfo->m_ClientId].m_Team = pInfo->m_Team;
+					// EClient: the client info can arrive in an earlier snapshot than the player info
+					if(!m_aClients[pInfo->m_ClientId].m_Active)
+						m_ClientInfoVersion++;
 					m_aClients[pInfo->m_ClientId].m_Active = true;
 					m_Snap.m_apPlayerInfos[pInfo->m_ClientId] = pInfo;
 					m_Snap.m_apPrevPlayerInfos[pInfo->m_ClientId] = static_cast<const CNetObj_PlayerInfo *>(Client()->SnapFindItem(IClient::SNAP_PREV, Item.m_Type, pInfo->m_ClientId));

@@ -312,7 +312,7 @@ void CEClient::OnlineInfo()
 
 			CWarDataCache &WarData = GameClient()->m_WarList.GetWarData(Client.ClientId());
 			bool Matches = WarData.MatchesWarGroup(WarlistType);
-			bool Muted = WarData.m_IsMuted;
+			bool Muted = WarData.m_pMuteType != nullptr; // only the mute list, not other muted groups
 
 			if(Muted && WarlistType == 1)
 			{

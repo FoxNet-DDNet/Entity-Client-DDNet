@@ -939,9 +939,6 @@ void CWarList::UpdateWarPlayers()
 
 	for(int i = 0; i < MAX_CLIENTS; ++i)
 	{
-		if(!GameClient()->m_aClients[i].m_Active)
-			continue;
-
 		auto &Client = GameClient()->m_aClients[i];
 		auto &Cache = m_WarPlayers[i];
 
@@ -959,6 +956,11 @@ void CWarList::UpdateWarPlayers()
 		Cache.m_WarGroupMatches.clear();
 		Cache.m_WarGroupMatches.resize((int)m_WarTypes.size(), false);
 		Cache.m_WarTypeIndex = -1;
+
+		// Cleared above even when inactive, so the next player with this id doesn't inherit it
+		if(!Client.m_Active)
+			continue;
+
 		auto AddMatches = [&](const std::vector<CWarType *> &vTypes) {
 			for(const CWarType *pType : vTypes)
 			{
