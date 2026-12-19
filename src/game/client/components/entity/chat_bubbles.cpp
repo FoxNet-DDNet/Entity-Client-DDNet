@@ -62,6 +62,10 @@ void CChatBubbles::UpdateBubbleOffsets(int ClientId, float InputBubbleHeight)
 	for(CBubble &Bubble : m_avChatBubbles[ClientId])
 	{
 		SetupTextcontainer(Bubble);
+		// No container is created for text without any visible characters
+		if(!Bubble.m_TextContainerIndex.Valid())
+			continue;
+
 		STextBoundingBox BoundingBox = TextRender()->GetBoundingBoxTextContainer(Bubble.m_TextContainerIndex);
 		Bubble.m_TargetOffsetY = Offset;
 		Offset += BoundingBox.m_H + g_Config.m_ClChatBubbleSize + MarginBetween;
@@ -124,9 +128,13 @@ void CChatBubbles::AddBubble(int ClientId, int Team, const char *pText)
 
 	TextRender()->ColorParsing(pText, &Cursor, &Bubble.m_TextContainerIndex);
 
-	m_avChatBubbles[ClientId].insert(m_avChatBubbles[ClientId].begin(), Bubble);
+	// Messages that only consist of color codes have nothing to show, so no container is created for them
+	if(Bubble.m_TextContainerIndex.Valid())
+	{
+		m_avChatBubbles[ClientId].insert(m_avChatBubbles[ClientId].begin(), Bubble);
+		UpdateBubbleOffsets(ClientId);
+	}
 
-	UpdateBubbleOffsets(ClientId);
 	Graphics()->MapScreen(ScreenRect);
 }
 
@@ -194,22 +202,21 @@ void CChatBubbles::RenderChatBubbles(int ClientId)
 	vec2 Position = GameClient()->m_aClients[ClientId].m_RenderPos;
 	float BaseY = Position.y - GetOffset(ClientId) - NameplateOffset;
 
+	// Remove expired bubbles before iterating, as removing them invalidates the iterators. The oldest bubble is always last
+	std::vector<CBubble> &vBubbles = m_avChatBubbles[ClientId];
+	while(!vBubbles.empty() && vBubbles.back().m_Time + time_freq() * ShowTime < time_get())
+		RemoveBubble(ClientId, vBubbles.back());
+
 	if(ClientId == GameClient()->m_Snap.m_LocalClientId)
 		RenderCurInput(BaseY);
 
-	for(CBubble &Bubble : m_avChatBubbles[ClientId])
+	for(CBubble &Bubble : vBubbles)
 	{
 		float Alpha = 1.0f;
 		if(GameClient()->IsOtherTeam(ClientId))
 			Alpha = g_Config.m_ClShowOthersAlpha / 100.0f;
 
 		Alpha *= GetAlpha(Bubble.m_Time);
-
-		if(Bubble.m_Time + time_freq() * ShowTime < time_get())
-		{
-			RemoveBubble(ClientId, Bubble);
-			continue;
-		}
 
 		if(Alpha <= 0.01f)
 			continue;
