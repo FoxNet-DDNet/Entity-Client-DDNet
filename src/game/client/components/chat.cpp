@@ -158,18 +158,19 @@ CChat::CChat()
 	});
 }
 
-void CChat::RegisterCommand(const char *pName, const char *pParams, const char *pHelpText, bool UpdateCache)
+bool CChat::RegisterCommand(const char *pName, const char *pParams, const char *pHelpText, bool UpdateCache)
 {
 	// Don't allow duplicate commands.
 	for(const auto &Command : m_vServerCommands)
 		if(str_comp(Command.m_aName, pName) == 0)
-			return;
+			return false;
 
 	m_vServerCommands.emplace_back(pName, pParams, pHelpText);
 	m_ServerCommandsNeedSorting = true;
 
 	if(UpdateCache)
 		UpdateCommandCache();
+	return true;
 }
 
 void CChat::UnregisterCommand(const char *pName, bool UpdateCache)

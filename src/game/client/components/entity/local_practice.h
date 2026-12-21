@@ -241,6 +241,9 @@ private:
 	};
 
 	static const CCommand ms_aCommands[];
+	// The practice commands the chat did not already know. Most share a name with a server command
+	// (/r, /kill, /pause, /tp...), and those must stay registered when practice ends.
+	std::vector<const char *> m_vRegisteredCommands;
 
 	bool m_Active = false;
 

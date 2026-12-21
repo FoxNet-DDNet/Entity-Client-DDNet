@@ -371,10 +371,13 @@ void CLocalPractice::Start()
 	m_TeleSeed = (unsigned int)Client()->GameTick(g_Config.m_ClDummy);
 
 	// Registered with the chat so they autocomplete alongside the server's own, and taken back out
-	// again on the way out so they do not linger as commands that would go nowhere. Rebuild the
-	// autocomplete cache once for the batch; rebuilding it for every command causes a visible hitch.
+	// again on the way out so they do not linger as commands that would go nowhere. Only the ones
+	// this added are taken back out: the rest are the server's and have to outlive practice. Rebuild
+	// the autocomplete cache once for the batch; rebuilding it for every command causes a visible hitch.
+	m_vRegisteredCommands.clear();
 	for(const CCommand &Command : ms_aCommands)
-		GameClient()->m_Chat.RegisterCommand(Command.m_pName, Command.m_pArgs, Command.m_pHelp, false);
+		if(GameClient()->m_Chat.RegisterCommand(Command.m_pName, Command.m_pArgs, Command.m_pHelp, false))
+			m_vRegisteredCommands.push_back(Command.m_pName);
 	GameClient()->m_Chat.UpdateCommandCache();
 
 	Print("practice world started, /exit again to leave, /help for commands");
@@ -396,8 +399,9 @@ void CLocalPractice::Stop()
 		Tee.m_Valid = false;
 	m_WasControlling = false;
 
-	for(const CCommand &Command : ms_aCommands)
-		GameClient()->m_Chat.UnregisterCommand(Command.m_pName, false);
+	for(const char *pName : m_vRegisteredCommands)
+		GameClient()->m_Chat.UnregisterCommand(pName, false);
+	m_vRegisteredCommands.clear();
 	GameClient()->m_Chat.UpdateCommandCache();
 
 	m_Active = false;

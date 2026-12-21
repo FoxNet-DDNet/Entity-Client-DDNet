@@ -330,7 +330,8 @@ public:
 	void AddLine(int ClientId, int Team, const char *pLine);
 	void EnableMode(int Team);
 	void DisableMode();
-	void RegisterCommand(const char *pName, const char *pParams, const char *pHelpText, bool UpdateCache = true);
+	// Returns false when a command of that name is already registered and nothing was added
+	bool RegisterCommand(const char *pName, const char *pParams, const char *pHelpText, bool UpdateCache = true);
 	void UnregisterCommand(const char *pName, bool UpdateCache = true);
 	void UpdateCommandCache();
 	void Echo(const char *pString);
