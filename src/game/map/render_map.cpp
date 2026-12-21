@@ -574,6 +574,202 @@ void CRenderMap::RenderTile(int x, int y, unsigned char Index, float Scale, Colo
 
 void CRenderMap::RenderTilemap(const CTile *pTiles, int w, int h, float Scale, ColorRGBA Color, int RenderFlags)
 {
+	// only game tile layers use TILEFLAG_OPAQUE, physics layers do not and are therefore always rendered
+	const bool IgnoreOpaque = !(RenderFlags & (LAYERRENDERFLAG_OPAQUE | LAYERRENDERFLAG_TRANSPARENT));
+	const bool RequireOpaque = (RenderFlags & LAYERRENDERFLAG_OPAQUE) != 0;
+
+	auto FetchTile = [IgnoreOpaque, RequireOpaque](const CTile &Tile) -> CTileInfo {
+		const bool Opaque = (Tile.m_Flags & TILEFLAG_OPAQUE) != 0;
+		if(!IgnoreOpaque && Opaque != RequireOpaque)
+			return {TILE_AIR, 0};
+		return {Tile.m_Index, Tile.m_Flags};
+	};
+	auto SetTileColor = [](const CTile &Tile, ColorRGBA LayerColor) {};
+	auto AdvanceX = [](const CTile &Tile, int &x) { x += Tile.m_Skip; };
+	RenderTilemapImpl<CTile>(pTiles, w, h, Scale, Color, FetchTile, SetTileColor, AdvanceX, (RenderFlags & TILERENDERFLAG_EXTEND) != 0);
+}
+
+void CRenderMap::RenderTeleOverlay(const CTeleTile *pTele, int w, int h, float Scale, int OverlayRenderFlag, float Alpha)
+{
+	if(!(OverlayRenderFlag & OVERLAYRENDERFLAG_TEXT))
+		return;
+
+	float Size = g_Config.m_ClTextEntitiesSize / 100.f;
+	char aBuf[16];
+
+	auto RenderTile = [&](const CTeleTile &TeleTile, int x, int y) -> void {
+		unsigned char Index = TeleTile.m_Number;
+		if(Index && IsTeleTileNumberUsedAny(TeleTile.m_Type))
+		{
+			str_format(aBuf, sizeof(aBuf), "%d", Index);
+			// Auto-resize text to fit inside the tile
+			float ScaledWidth = TextRender()->TextWidth(Size * Scale, aBuf, -1);
+			float Factor = std::clamp(Scale / ScaledWidth, 0.0f, 1.0f);
+			float LocalSize = Size * Factor;
+			float ToCenterOffset = (1 - LocalSize) / 2.f;
+			TextRender()->Text((x + 0.5f) * Scale - (ScaledWidth * Factor) / 2.0f, (y + ToCenterOffset) * Scale, LocalSize * Scale, aBuf);
+		}
+	};
+	RenderOverlay<CTeleTile>(pTele, w, h, Scale, RenderTile, Alpha);
+}
+
+void CRenderMap::RenderSpeedupOverlay(const CSpeedupTile *pSpeedup, int w, int h, float Scale, int OverlayRenderFlag, float Alpha)
+{
+	float Size = g_Config.m_ClTextEntitiesSize / 100.f;
+	float ToCenterOffset = (1 - Size) / 2.f;
+	char aBuf[16];
+
+	auto RenderTile = [&](const CSpeedupTile &SpeedupTile, int x, int y) -> void {
+		int Force = (int)SpeedupTile.m_Force;
+		int MaxSpeed = (int)SpeedupTile.m_MaxSpeed;
+		int Type = (int)SpeedupTile.m_Type;
+		int Angle = (int)SpeedupTile.m_Angle;
+		if((Force && Type == TILE_SPEED_BOOST_OLD) || ((Force || MaxSpeed) && Type == TILE_SPEED_BOOST) || (OverlayRenderFlag & OVERLAYRENDERFLAG_EDITOR && (Type || Force || MaxSpeed || Angle)))
+		{
+			if(IsValidSpeedupTile(Type))
+			{
+				// draw arrow
+				Graphics()->TextureSet(g_pData->m_aImages[IMAGE_SPEEDUP_ARROW].m_Id);
+				Graphics()->QuadsBegin();
+				Graphics()->SetColor(1.0f, 1.0f, 1.0f, Alpha);
+				Graphics()->SelectSprite(SPRITE_SPEEDUP_ARROW);
+				Graphics()->QuadsSetRotation(SpeedupTile.m_Angle * (pi / 180.0f));
+				Graphics()->DrawSprite(x * Scale + 16, y * Scale + 16, 35.0f);
+				Graphics()->QuadsEnd();
+
+				// draw force and max speed
+				if(OverlayRenderFlag & OVERLAYRENDERFLAG_TEXT)
+				{
+					str_format(aBuf, sizeof(aBuf), "%d", Force);
+					TextRender()->Text(x * Scale, (y + 0.5f + ToCenterOffset / 2) * Scale, Size * Scale / 2.f, aBuf);
+					if(MaxSpeed)
+					{
+						str_format(aBuf, sizeof(aBuf), "%d", MaxSpeed);
+						TextRender()->Text(x * Scale, (y + ToCenterOffset / 2) * Scale, Size * Scale / 2.f, aBuf);
+					}
+				}
+			}
+			else
+			{
+				// draw all three values
+				if(OverlayRenderFlag & OVERLAYRENDERFLAG_TEXT)
+				{
+					float LineSpacing = Size * Scale / 3.f;
+					float BaseY = (y + ToCenterOffset) * Scale;
+					str_format(aBuf, sizeof(aBuf), "%d", Force);
+					TextRender()->Text(x * Scale, BaseY, LineSpacing, aBuf);
+					str_format(aBuf, sizeof(aBuf), "%d", MaxSpeed);
+					TextRender()->Text(x * Scale, BaseY + LineSpacing, LineSpacing, aBuf);
+					str_format(aBuf, sizeof(aBuf), "%d", Angle);
+					TextRender()->Text(x * Scale, BaseY + 2 * LineSpacing, LineSpacing, aBuf);
+				}
+			}
+		}
+	};
+	RenderOverlay<CSpeedupTile>(pSpeedup, w, h, Scale, RenderTile, Alpha);
+}
+
+void CRenderMap::RenderSwitchOverlay(const CSwitchTile *pSwitch, int w, int h, float Scale, int OverlayRenderFlag, float Alpha)
+{
+	if(!(OverlayRenderFlag & OVERLAYRENDERFLAG_TEXT))
+		return;
+
+	float Size = g_Config.m_ClTextEntitiesSize / 100.f;
+	float ToCenterOffset = (1 - Size) / 2.f;
+	char aBuf[16];
+
+	auto RenderTile = [&](const CSwitchTile &SwitchTile, int x, int y) -> void {
+		unsigned char Index = SwitchTile.m_Number;
+		if(Index && IsSwitchTileNumberUsed(SwitchTile.m_Type))
+		{
+			str_format(aBuf, sizeof(aBuf), "%d", Index);
+			TextRender()->Text(x * Scale, (y + ToCenterOffset / 2) * Scale, Size * Scale / 2.f, aBuf);
+		}
+
+		unsigned char Delay = SwitchTile.m_Delay;
+		if(Delay && IsSwitchTileDelayUsed(SwitchTile.m_Type))
+		{
+			str_format(aBuf, sizeof(aBuf), "%d", Delay);
+			TextRender()->Text(x * Scale, (y + 0.5f + ToCenterOffset / 2) * Scale, Size * Scale / 2.f, aBuf);
+		}
+	};
+	RenderOverlay<CSwitchTile>(pSwitch, w, h, Scale, RenderTile, Alpha);
+}
+
+void CRenderMap::RenderTuneOverlay(const CTuneTile *pTune, int w, int h, float Scale, int OverlayRenderFlag, float Alpha)
+{
+	if(!(OverlayRenderFlag & OVERLAYRENDERFLAG_TEXT))
+		return;
+
+	float Size = g_Config.m_ClTextEntitiesSize / 200.f;
+	char aBuf[16];
+
+	auto RenderTile = [&](const CTuneTile &TuneTile, int x, int y) -> void {
+		unsigned char Index = TuneTile.m_Number;
+		if(Index)
+		{
+			str_format(aBuf, sizeof(aBuf), "%d", Index);
+			// Auto-resize text to fit inside the tile
+			float ScaledWidth = TextRender()->TextWidth(Size * Scale, aBuf, -1);
+			float Factor = std::clamp(Scale / ScaledWidth, 0.0f, 1.0f);
+			float LocalSize = Size * Factor;
+			float ToCenterOffset = (1 - LocalSize) / 2.f;
+			TextRender()->Text((x + 0.5f) * Scale - (ScaledWidth * Factor) / 2.0f, (y + ToCenterOffset) * Scale, LocalSize * Scale, aBuf);
+		}
+	};
+	RenderOverlay<CTuneTile>(pTune, w, h, Scale, RenderTile, Alpha);
+}
+
+void CRenderMap::RenderTelemap(const CTeleTile *pTele, int w, int h, float Scale, ColorRGBA Color, bool ExtendTiles)
+{
+	auto FetchTile = [](const CTeleTile &Tile) -> CTileInfo {
+		return {Tile.m_Type, 0};
+	};
+	auto SetTileColor = [](const CTeleTile &Tile, ColorRGBA LayerColor) {};
+	auto AdvanceX = [](const CTeleTile &Tile, int &x) {};
+	RenderTilemapImpl<CTeleTile>(pTele, w, h, Scale, Color, FetchTile, SetTileColor, AdvanceX, ExtendTiles);
+}
+
+void CRenderMap::RenderSwitchmap(const CSwitchTile *pSwitchTile, int w, int h, float Scale, ColorRGBA Color, bool ExtendTiles)
+{
+	auto FetchTile = [](const CSwitchTile &Tile) -> CTileInfo {
+		unsigned char Index = Tile.m_Type;
+
+		// TILE_SWITCHTIMEDOPEN has no own graphic in the switch entities image,
+		// it reuses the one at index 8
+		if(Index == TILE_SWITCHTIMEDOPEN)
+			Index = 8;
+		return {Index, Tile.m_Flags};
+	};
+	auto SetTileColor = [](const CSwitchTile &Tile, ColorRGBA LayerColor) {};
+	auto AdvanceX = [](const CSwitchTile &Tile, int &x) {};
+	RenderTilemapImpl<CSwitchTile>(pSwitchTile, w, h, Scale, Color, FetchTile, SetTileColor, AdvanceX, ExtendTiles);
+}
+
+void CRenderMap::RenderTunemap(const CTuneTile *pTune, int w, int h, float Scale, ColorRGBA Color, bool ExtendTiles, CTuneColorMapper *pTuneColorMapper)
+{
+	auto FetchTile = [](const CTuneTile &Tile) -> CTileInfo {
+		return {Tile.m_Type, 0};
+	};
+	auto SetTileColor = [this, pTuneColorMapper](const CTuneTile &Tile, ColorRGBA LayerColor) {
+		const unsigned char Number = Tile.m_Number;
+		if(Number == 0 || pTuneColorMapper == nullptr)
+		{
+			Graphics()->SetColor(LayerColor);
+		}
+		else
+		{
+			const uint8_t ColorIndex = pTuneColorMapper->TuneNumberToColorIndex(Number);
+			Graphics()->SetColor(pTuneColorMapper->TuneColorIndexToColor(ColorIndex).Multiply(LayerColor));
+		}
+	};
+	auto AdvanceX = [](const CTuneTile &Tile, int &x) {};
+	RenderTilemapImpl<CTuneTile>(pTune, w, h, Scale, Color, FetchTile, SetTileColor, AdvanceX, ExtendTiles);
+}
+
+template<typename T, typename FFetchTile, typename FSetTileColor, typename FAdvanceX>
+void CRenderMap::RenderTilemapImpl(const T *pTiles, int w, int h, float Scale, ColorRGBA Color, const FFetchTile &FetchTile, const FSetTileColor &SetTileColor, const FAdvanceX &AdvanceX, bool ExtendTiles)
+{
 	CScreenRect ScreenRect = Graphics()->GetScreen();
 
 	// calculate the final pixelsize for the tiles
@@ -588,24 +784,6 @@ void CRenderMap::RenderTilemap(const CTile *pTiles, int w, int h, float Scale, C
 	else
 		Graphics()->QuadsBegin();
 	Graphics()->SetColor(Color);
-
-	const bool ExtendTiles = (RenderFlags & TILERENDERFLAG_EXTEND) != 0;
-	bool IgnoreOpaque;
-	bool RequireOpaque;
-	if(RenderFlags & LAYERRENDERFLAG_OPAQUE)
-	{
-		IgnoreOpaque = false;
-		RequireOpaque = true;
-	}
-	else if(RenderFlags & LAYERRENDERFLAG_TRANSPARENT)
-	{
-		IgnoreOpaque = false;
-		RequireOpaque = false;
-	}
-	else
-	{
-		IgnoreOpaque = true;
-	}
 
 	int StartY = (int)(ScreenRect.m_TopLeft.y / Scale) - 1;
 	int StartX = (int)(ScreenRect.m_TopLeft.x / Scale) - 1;
@@ -635,7 +813,7 @@ void CRenderMap::RenderTilemap(const CTile *pTiles, int w, int h, float Scale, C
 				my = h - 1;
 		}
 
-		const CTile *pRow = pTiles + (size_t)my * w;
+		const T *pRow = pTiles + (size_t)my * w;
 
 		for(int x = StartX; x < EndX; x++)
 		{
@@ -649,508 +827,42 @@ void CRenderMap::RenderTilemap(const CTile *pTiles, int w, int h, float Scale, C
 					mx = w - 1;
 			}
 
-			unsigned char Index = pRow[mx].m_Index;
+			const T &Tile = pRow[mx];
+
+			auto [Index, Flags] = FetchTile(Tile);
 			if(Index)
 			{
-				unsigned char Flags = pRow[mx].m_Flags;
+				SetTileColor(Tile, Color);
 
-				if(IgnoreOpaque || ((Flags & TILEFLAG_OPAQUE) != 0) == RequireOpaque)
+				float x0, y0, x1, y1, x2, y2, x3, y3;
+				if(TextureArrays)
 				{
-					float x0, y0, x1, y1, x2, y2, x3, y3;
-					if(TextureArrays)
-					{
-						x0 = 0.0f;
-						y0 = 0.0f;
-						x1 = 1.0f;
-						y1 = 0.0f;
-						x2 = 1.0f;
-						y2 = 1.0f;
-						x3 = 0.0f;
-						y3 = 1.0f;
-					}
-					else
-					{
-						const int tx = Index % 16;
-						const int ty = Index / 16;
-						const int Px0 = tx * (1024 / 16);
-						const int Py0 = ty * (1024 / 16);
-						const int Px1 = Px0 + (1024 / 16) - 1;
-						const int Py1 = Py0 + (1024 / 16) - 1;
-
-						x0 = Nudge + Px0 / TexSize + Frac;
-						y0 = Nudge + Py0 / TexSize + Frac;
-						x1 = Nudge + Px1 / TexSize - Frac;
-						y1 = Nudge + Py0 / TexSize + Frac;
-						x2 = Nudge + Px1 / TexSize - Frac;
-						y2 = Nudge + Py1 / TexSize - Frac;
-						x3 = Nudge + Px0 / TexSize + Frac;
-						y3 = Nudge + Py1 / TexSize - Frac;
-					}
-
-					if(Flags & TILEFLAG_XFLIP)
-					{
-						x0 = x2;
-						x1 = x3;
-						x2 = x3;
-						x3 = x0;
-					}
-
-					if(Flags & TILEFLAG_YFLIP)
-					{
-						y0 = y3;
-						y2 = y1;
-						y3 = y1;
-						y1 = y0;
-					}
-
-					if(Flags & TILEFLAG_ROTATE)
-					{
-						float Tmp = x0;
-						x0 = x3;
-						x3 = x2;
-						x2 = x1;
-						x1 = Tmp;
-						Tmp = y0;
-						y0 = y3;
-						y3 = y2;
-						y2 = y1;
-						y1 = Tmp;
-					}
-
-					const IGraphics::CQuadItem QuadItem(x * Scale, y * Scale, Scale, Scale);
-					if(TextureArrays)
-					{
-						Graphics()->QuadsSetSubsetFree(x0, y0, x1, y1, x2, y2, x3, y3, Index);
-						Graphics()->QuadsTex3DDrawTL(&QuadItem, 1);
-					}
-					else
-					{
-						Graphics()->QuadsSetSubsetFree(x0, y0, x1, y1, x2, y2, x3, y3);
-						Graphics()->QuadsDrawTL(&QuadItem, 1);
-					}
-				}
-			}
-			x += pRow[mx].m_Skip;
-		}
-	}
-
-	if(TextureArrays)
-		Graphics()->QuadsTex3DEnd();
-	else
-		Graphics()->QuadsEnd();
-	Graphics()->MapScreen(ScreenRect);
-}
-
-void CRenderMap::RenderTeleOverlay(const CTeleTile *pTele, int w, int h, float Scale, int OverlayRenderFlag, float Alpha)
-{
-	if(!(OverlayRenderFlag & OVERLAYRENDERFLAG_TEXT))
-		return;
-
-	CScreenRect ScreenRect = Graphics()->GetScreen();
-
-	int StartY = (int)(ScreenRect.m_TopLeft.y / Scale) - 1;
-	int StartX = (int)(ScreenRect.m_TopLeft.x / Scale) - 1;
-	int EndY = (int)(ScreenRect.m_BottomRight.y / Scale) + 1;
-	int EndX = (int)(ScreenRect.m_BottomRight.x / Scale) + 1;
-	if(EndX - StartX > Graphics()->ScreenWidth() / g_Config.m_GfxTextOverlay || EndY - StartY > Graphics()->ScreenHeight() / g_Config.m_GfxTextOverlay)
-		return; // its useless to render text at this distance
-
-	StartY = std::max(0, StartY);
-	StartX = std::max(0, StartX);
-	EndY = std::min(h, EndY);
-	EndX = std::min(w, EndX);
-
-	float Size = g_Config.m_ClTextEntitiesSize / 100.f;
-	char aBuf[16];
-
-	TextRender()->TextColor(1.0f, 1.0f, 1.0f, Alpha);
-	for(int y = StartY; y < EndY; y++)
-	{
-		for(int x = StartX; x < EndX; x++)
-		{
-			int c = x + y * w;
-
-			unsigned char Index = pTele[c].m_Number;
-			if(Index && IsTeleTileNumberUsedAny(pTele[c].m_Type))
-			{
-				str_format(aBuf, sizeof(aBuf), "%d", Index);
-				// Auto-resize text to fit inside the tile
-				float ScaledWidth = TextRender()->TextWidth(Size * Scale, aBuf, -1);
-				float Factor = std::clamp(Scale / ScaledWidth, 0.0f, 1.0f);
-				float LocalSize = Size * Factor;
-				float ToCenterOffset = (1 - LocalSize) / 2.f;
-				TextRender()->Text((x + 0.5f) * Scale - (ScaledWidth * Factor) / 2.0f, (y + ToCenterOffset) * Scale, LocalSize * Scale, aBuf);
-			}
-		}
-	}
-	TextRender()->TextColor(TextRender()->DefaultTextColor());
-	Graphics()->MapScreen(ScreenRect);
-}
-
-void CRenderMap::RenderSpeedupOverlay(const CSpeedupTile *pSpeedup, int w, int h, float Scale, int OverlayRenderFlag, float Alpha)
-{
-	CScreenRect ScreenRect = Graphics()->GetScreen();
-
-	int StartY = (int)(ScreenRect.m_TopLeft.y / Scale) - 1;
-	int StartX = (int)(ScreenRect.m_TopLeft.x / Scale) - 1;
-	int EndY = (int)(ScreenRect.m_BottomRight.y / Scale) + 1;
-	int EndX = (int)(ScreenRect.m_BottomRight.x / Scale) + 1;
-	if(EndX - StartX > Graphics()->ScreenWidth() / g_Config.m_GfxTextOverlay || EndY - StartY > Graphics()->ScreenHeight() / g_Config.m_GfxTextOverlay)
-		return; // its useless to render text at this distance
-
-	StartY = std::max(0, StartY);
-	StartX = std::max(0, StartX);
-	EndY = std::min(h, EndY);
-	EndX = std::min(w, EndX);
-
-	float Size = g_Config.m_ClTextEntitiesSize / 100.f;
-	float ToCenterOffset = (1 - Size) / 2.f;
-	char aBuf[16];
-
-	TextRender()->TextColor(1.0f, 1.0f, 1.0f, Alpha);
-	for(int y = StartY; y < EndY; y++)
-	{
-		for(int x = StartX; x < EndX; x++)
-		{
-			int c = x + y * w;
-
-			int Force = (int)pSpeedup[c].m_Force;
-			int MaxSpeed = (int)pSpeedup[c].m_MaxSpeed;
-			int Type = (int)pSpeedup[c].m_Type;
-			int Angle = (int)pSpeedup[c].m_Angle;
-			if((Force && Type == TILE_SPEED_BOOST_OLD) || ((Force || MaxSpeed) && Type == TILE_SPEED_BOOST) || (OverlayRenderFlag & OVERLAYRENDERFLAG_EDITOR && (Type || Force || MaxSpeed || Angle)))
-			{
-				if(IsValidSpeedupTile(Type))
-				{
-					// draw arrow
-					Graphics()->TextureSet(g_pData->m_aImages[IMAGE_SPEEDUP_ARROW].m_Id);
-					Graphics()->QuadsBegin();
-					Graphics()->SetColor(1.0f, 1.0f, 1.0f, Alpha);
-					Graphics()->SelectSprite(SPRITE_SPEEDUP_ARROW);
-					Graphics()->QuadsSetRotation(pSpeedup[c].m_Angle * (pi / 180.0f));
-					Graphics()->DrawSprite(x * Scale + 16, y * Scale + 16, 35.0f);
-					Graphics()->QuadsEnd();
-
-					// draw force and max speed
-					if(OverlayRenderFlag & OVERLAYRENDERFLAG_TEXT)
-					{
-						str_format(aBuf, sizeof(aBuf), "%d", Force);
-						TextRender()->Text(x * Scale, (y + 0.5f + ToCenterOffset / 2) * Scale, Size * Scale / 2.f, aBuf);
-						if(MaxSpeed)
-						{
-							str_format(aBuf, sizeof(aBuf), "%d", MaxSpeed);
-							TextRender()->Text(x * Scale, (y + ToCenterOffset / 2) * Scale, Size * Scale / 2.f, aBuf);
-						}
-					}
+					x0 = 0.0f;
+					y0 = 0.0f;
+					x1 = 1.0f;
+					y1 = 0.0f;
+					x2 = 1.0f;
+					y2 = 1.0f;
+					x3 = 0.0f;
+					y3 = 1.0f;
 				}
 				else
 				{
-					// draw all three values
-					if(OverlayRenderFlag & OVERLAYRENDERFLAG_TEXT)
-					{
-						float LineSpacing = Size * Scale / 3.f;
-						float BaseY = (y + ToCenterOffset) * Scale;
-						str_format(aBuf, sizeof(aBuf), "%d", Force);
-						TextRender()->Text(x * Scale, BaseY, LineSpacing, aBuf);
-						str_format(aBuf, sizeof(aBuf), "%d", MaxSpeed);
-						TextRender()->Text(x * Scale, BaseY + LineSpacing, LineSpacing, aBuf);
-						str_format(aBuf, sizeof(aBuf), "%d", Angle);
-						TextRender()->Text(x * Scale, BaseY + 2 * LineSpacing, LineSpacing, aBuf);
-					}
-				}
-			}
-		}
-	}
-	TextRender()->TextColor(TextRender()->DefaultTextColor());
-	Graphics()->MapScreen(ScreenRect);
-}
+					const int tx = Index % 16;
+					const int ty = Index / 16;
+					const int Px0 = tx * (1024 / 16);
+					const int Py0 = ty * (1024 / 16);
+					const int Px1 = Px0 + (1024 / 16) - 1;
+					const int Py1 = Py0 + (1024 / 16) - 1;
 
-void CRenderMap::RenderSwitchOverlay(const CSwitchTile *pSwitch, int w, int h, float Scale, int OverlayRenderFlag, float Alpha)
-{
-	if(!(OverlayRenderFlag & OVERLAYRENDERFLAG_TEXT))
-		return;
-
-	CScreenRect ScreenRect = Graphics()->GetScreen();
-
-	int StartY = (int)(ScreenRect.m_TopLeft.y / Scale) - 1;
-	int StartX = (int)(ScreenRect.m_TopLeft.x / Scale) - 1;
-	int EndY = (int)(ScreenRect.m_BottomRight.y / Scale) + 1;
-	int EndX = (int)(ScreenRect.m_BottomRight.x / Scale) + 1;
-	if(EndX - StartX > Graphics()->ScreenWidth() / g_Config.m_GfxTextOverlay || EndY - StartY > Graphics()->ScreenHeight() / g_Config.m_GfxTextOverlay)
-		return; // its useless to render text at this distance
-
-	StartY = std::max(0, StartY);
-	StartX = std::max(0, StartX);
-	EndY = std::min(h, EndY);
-	EndX = std::min(w, EndX);
-
-	float Size = g_Config.m_ClTextEntitiesSize / 100.f;
-	float ToCenterOffset = (1 - Size) / 2.f;
-	char aBuf[16];
-
-	TextRender()->TextColor(1.0f, 1.0f, 1.0f, Alpha);
-	for(int y = StartY; y < EndY; y++)
-	{
-		for(int x = StartX; x < EndX; x++)
-		{
-			int c = x + y * w;
-
-			unsigned char Index = pSwitch[c].m_Number;
-			if(Index && IsSwitchTileNumberUsed(pSwitch[c].m_Type))
-			{
-				str_format(aBuf, sizeof(aBuf), "%d", Index);
-				TextRender()->Text(x * Scale, (y + ToCenterOffset / 2) * Scale, Size * Scale / 2.f, aBuf);
-			}
-
-			unsigned char Delay = pSwitch[c].m_Delay;
-			if(Delay && IsSwitchTileDelayUsed(pSwitch[c].m_Type))
-			{
-				str_format(aBuf, sizeof(aBuf), "%d", Delay);
-				TextRender()->Text(x * Scale, (y + 0.5f + ToCenterOffset / 2) * Scale, Size * Scale / 2.f, aBuf);
-			}
-		}
-	}
-	TextRender()->TextColor(TextRender()->DefaultTextColor());
-	Graphics()->MapScreen(ScreenRect);
-}
-
-void CRenderMap::RenderTuneOverlay(const CTuneTile *pTune, int w, int h, float Scale, int OverlayRenderFlag, float Alpha)
-{
-	if(!(OverlayRenderFlag & OVERLAYRENDERFLAG_TEXT))
-		return;
-
-	CScreenRect ScreenRect = Graphics()->GetScreen();
-
-	int StartY = (int)(ScreenRect.m_TopLeft.y / Scale) - 1;
-	int StartX = (int)(ScreenRect.m_TopLeft.x / Scale) - 1;
-	int EndY = (int)(ScreenRect.m_BottomRight.y / Scale) + 1;
-	int EndX = (int)(ScreenRect.m_BottomRight.x / Scale) + 1;
-	if(EndX - StartX > Graphics()->ScreenWidth() / g_Config.m_GfxTextOverlay || EndY - StartY > Graphics()->ScreenHeight() / g_Config.m_GfxTextOverlay)
-		return; // its useless to render text at this distance
-
-	StartY = std::max(0, StartY);
-	StartX = std::max(0, StartX);
-	EndY = std::min(h, EndY);
-	EndX = std::min(w, EndX);
-
-	float Size = g_Config.m_ClTextEntitiesSize / 200.f;
-	char aBuf[16];
-
-	TextRender()->TextColor(1.0f, 1.0f, 1.0f, Alpha);
-	for(int y = StartY; y < EndY; y++)
-	{
-		for(int x = StartX; x < EndX; x++)
-		{
-			int c = x + y * w;
-
-			unsigned char Index = pTune[c].m_Number;
-			if(Index)
-			{
-				str_format(aBuf, sizeof(aBuf), "%d", Index);
-				// Auto-resize text to fit inside the tile
-				float ScaledWidth = TextRender()->TextWidth(Size * Scale, aBuf, -1);
-				float Factor = std::clamp(Scale / ScaledWidth, 0.0f, 1.0f);
-				float LocalSize = Size * Factor;
-				float ToCenterOffset = (1 - LocalSize) / 2.f;
-				TextRender()->Text((x + 0.5f) * Scale - (ScaledWidth * Factor) / 2.0f, (y + ToCenterOffset) * Scale, LocalSize * Scale, aBuf);
-			}
-		}
-	}
-	TextRender()->TextColor(TextRender()->DefaultTextColor());
-	Graphics()->MapScreen(ScreenRect);
-}
-
-void CRenderMap::RenderTelemap(const CTeleTile *pTele, int w, int h, float Scale, ColorRGBA Color, bool ExtendTiles)
-{
-	CScreenRect ScreenRect = Graphics()->GetScreen();
-
-	// calculate the final pixelsize for the tiles
-	float TilePixelSize = 1024 / 32.0f;
-	float FinalTileSize = Scale / ScreenRect.Width() * Graphics()->ScreenWidth();
-	float FinalTilesetScale = FinalTileSize / TilePixelSize;
-
-	if(Graphics()->HasTextureArraysSupport())
-		Graphics()->QuadsTex3DBegin();
-	else
-		Graphics()->QuadsBegin();
-	Graphics()->SetColor(Color);
-
-	int StartY = (int)(ScreenRect.m_TopLeft.y / Scale) - 1;
-	int StartX = (int)(ScreenRect.m_TopLeft.x / Scale) - 1;
-	int EndY = (int)(ScreenRect.m_BottomRight.y / Scale) + 1;
-	int EndX = (int)(ScreenRect.m_BottomRight.x / Scale) + 1;
-	if(!ExtendTiles)
-	{
-		StartY = std::max(0, StartY);
-		StartX = std::max(0, StartX);
-		EndY = std::min(h, EndY);
-		EndX = std::min(w, EndX);
-	}
-
-	// adjust the texture shift according to mipmap level
-	float TexSize = 1024.0f;
-	float Frac = (1.25f / TexSize) * (1 / FinalTilesetScale);
-	float Nudge = (0.5f / TexSize) * (1 / FinalTilesetScale);
-
-	for(int y = StartY; y < EndY; y++)
-		for(int x = StartX; x < EndX; x++)
-		{
-			int mx = x;
-			int my = y;
-
-			if(ExtendTiles)
-			{
-				if(mx < 0)
-					mx = 0;
-				if(mx >= w)
-					mx = w - 1;
-				if(my < 0)
-					my = 0;
-				if(my >= h)
-					my = h - 1;
-			}
-
-			int c = mx + my * w;
-
-			unsigned char Index = pTele[c].m_Type;
-			if(Index)
-			{
-				int tx = Index % 16;
-				int ty = Index / 16;
-				int Px0 = tx * (1024 / 16);
-				int Py0 = ty * (1024 / 16);
-				int Px1 = Px0 + (1024 / 16) - 1;
-				int Py1 = Py0 + (1024 / 16) - 1;
-
-				float x0 = Nudge + Px0 / TexSize + Frac;
-				float y0 = Nudge + Py0 / TexSize + Frac;
-				float x1 = Nudge + Px1 / TexSize - Frac;
-				float y1 = Nudge + Py0 / TexSize + Frac;
-				float x2 = Nudge + Px1 / TexSize - Frac;
-				float y2 = Nudge + Py1 / TexSize - Frac;
-				float x3 = Nudge + Px0 / TexSize + Frac;
-				float y3 = Nudge + Py1 / TexSize - Frac;
-
-				if(Graphics()->HasTextureArraysSupport())
-				{
-					x0 = 0;
-					y0 = 0;
-					x1 = x0 + 1;
-					y1 = y0;
-					x2 = x0 + 1;
-					y2 = y0 + 1;
-					x3 = x0;
-					y3 = y0 + 1;
-				}
-
-				if(Graphics()->HasTextureArraysSupport())
-				{
-					Graphics()->QuadsSetSubsetFree(x0, y0, x1, y1, x2, y2, x3, y3, Index);
-					IGraphics::CQuadItem QuadItem(x * Scale, y * Scale, Scale, Scale);
-					Graphics()->QuadsTex3DDrawTL(&QuadItem, 1);
-				}
-				else
-				{
-					Graphics()->QuadsSetSubsetFree(x0, y0, x1, y1, x2, y2, x3, y3);
-					IGraphics::CQuadItem QuadItem(x * Scale, y * Scale, Scale, Scale);
-					Graphics()->QuadsDrawTL(&QuadItem, 1);
-				}
-			}
-		}
-
-	if(Graphics()->HasTextureArraysSupport())
-		Graphics()->QuadsTex3DEnd();
-	else
-		Graphics()->QuadsEnd();
-	Graphics()->MapScreen(ScreenRect);
-}
-
-void CRenderMap::RenderSwitchmap(const CSwitchTile *pSwitchTile, int w, int h, float Scale, ColorRGBA Color, bool ExtendTiles)
-{
-	CScreenRect ScreenRect = Graphics()->GetScreen();
-
-	// calculate the final pixelsize for the tiles
-	float TilePixelSize = 1024 / 32.0f;
-	float FinalTileSize = Scale / ScreenRect.Width() * Graphics()->ScreenWidth();
-	float FinalTilesetScale = FinalTileSize / TilePixelSize;
-
-	if(Graphics()->HasTextureArraysSupport())
-		Graphics()->QuadsTex3DBegin();
-	else
-		Graphics()->QuadsBegin();
-	Graphics()->SetColor(Color);
-
-	int StartY = (int)(ScreenRect.m_TopLeft.y / Scale) - 1;
-	int StartX = (int)(ScreenRect.m_TopLeft.x / Scale) - 1;
-	int EndY = (int)(ScreenRect.m_BottomRight.y / Scale) + 1;
-	int EndX = (int)(ScreenRect.m_BottomRight.x / Scale) + 1;
-	if(!ExtendTiles)
-	{
-		StartY = std::max(0, StartY);
-		StartX = std::max(0, StartX);
-		EndY = std::min(h, EndY);
-		EndX = std::min(w, EndX);
-	}
-
-	// adjust the texture shift according to mipmap level
-	float TexSize = 1024.0f;
-	float Frac = (1.25f / TexSize) * (1 / FinalTilesetScale);
-	float Nudge = (0.5f / TexSize) * (1 / FinalTilesetScale);
-
-	for(int y = StartY; y < EndY; y++)
-		for(int x = StartX; x < EndX; x++)
-		{
-			int mx = x;
-			int my = y;
-
-			if(ExtendTiles)
-			{
-				if(mx < 0)
-					mx = 0;
-				if(mx >= w)
-					mx = w - 1;
-				if(my < 0)
-					my = 0;
-				if(my >= h)
-					my = h - 1;
-			}
-
-			int c = mx + my * w;
-
-			unsigned char Index = pSwitchTile[c].m_Type;
-			if(Index)
-			{
-				if(Index == TILE_SWITCHTIMEDOPEN)
-					Index = 8;
-
-				unsigned char Flags = pSwitchTile[c].m_Flags;
-
-				int tx = Index % 16;
-				int ty = Index / 16;
-				int Px0 = tx * (1024 / 16);
-				int Py0 = ty * (1024 / 16);
-				int Px1 = Px0 + (1024 / 16) - 1;
-				int Py1 = Py0 + (1024 / 16) - 1;
-
-				float x0 = Nudge + Px0 / TexSize + Frac;
-				float y0 = Nudge + Py0 / TexSize + Frac;
-				float x1 = Nudge + Px1 / TexSize - Frac;
-				float y1 = Nudge + Py0 / TexSize + Frac;
-				float x2 = Nudge + Px1 / TexSize - Frac;
-				float y2 = Nudge + Py1 / TexSize - Frac;
-				float x3 = Nudge + Px0 / TexSize + Frac;
-				float y3 = Nudge + Py1 / TexSize - Frac;
-
-				if(Graphics()->HasTextureArraysSupport())
-				{
-					x0 = 0;
-					y0 = 0;
-					x1 = x0 + 1;
-					y1 = y0;
-					x2 = x0 + 1;
-					y2 = y0 + 1;
-					x3 = x0;
-					y3 = y0 + 1;
+					x0 = Nudge + Px0 / TexSize + Frac;
+					y0 = Nudge + Py0 / TexSize + Frac;
+					x1 = Nudge + Px1 / TexSize - Frac;
+					y1 = Nudge + Py0 / TexSize + Frac;
+					x2 = Nudge + Px1 / TexSize - Frac;
+					y2 = Nudge + Py1 / TexSize - Frac;
+					x3 = Nudge + Px0 / TexSize + Frac;
+					y3 = Nudge + Py1 / TexSize - Frac;
 				}
 
 				if(Flags & TILEFLAG_XFLIP)
@@ -1183,141 +895,56 @@ void CRenderMap::RenderSwitchmap(const CSwitchTile *pSwitchTile, int w, int h, f
 					y1 = Tmp;
 				}
 
-				if(Graphics()->HasTextureArraysSupport())
+				const IGraphics::CQuadItem QuadItem(x * Scale, y * Scale, Scale, Scale);
+				if(TextureArrays)
 				{
 					Graphics()->QuadsSetSubsetFree(x0, y0, x1, y1, x2, y2, x3, y3, Index);
-					IGraphics::CQuadItem QuadItem(x * Scale, y * Scale, Scale, Scale);
 					Graphics()->QuadsTex3DDrawTL(&QuadItem, 1);
 				}
 				else
 				{
 					Graphics()->QuadsSetSubsetFree(x0, y0, x1, y1, x2, y2, x3, y3);
-					IGraphics::CQuadItem QuadItem(x * Scale, y * Scale, Scale, Scale);
 					Graphics()->QuadsDrawTL(&QuadItem, 1);
 				}
 			}
+			AdvanceX(Tile, x);
 		}
+	}
 
-	if(Graphics()->HasTextureArraysSupport())
+	if(TextureArrays)
 		Graphics()->QuadsTex3DEnd();
 	else
 		Graphics()->QuadsEnd();
 	Graphics()->MapScreen(ScreenRect);
 }
 
-void CRenderMap::RenderTunemap(const CTuneTile *pTune, int w, int h, float Scale, ColorRGBA Color, bool ExtendTiles, CTuneColorMapper *pTuneColorMapper)
+template<typename T, typename FRenderTile>
+void CRenderMap::RenderOverlay(const T *pTiles, int w, int h, float Scale, const FRenderTile &RenderTile, float Alpha)
 {
 	CScreenRect ScreenRect = Graphics()->GetScreen();
-
-	// calculate the final pixelsize for the tiles
-	float TilePixelSize = 1024 / 32.0f;
-	float FinalTileSize = Scale / ScreenRect.Width() * Graphics()->ScreenWidth();
-	float FinalTilesetScale = FinalTileSize / TilePixelSize;
-
-	if(Graphics()->HasTextureArraysSupport())
-		Graphics()->QuadsTex3DBegin();
-	else
-		Graphics()->QuadsBegin();
-	Graphics()->SetColor(Color);
 
 	int StartY = (int)(ScreenRect.m_TopLeft.y / Scale) - 1;
 	int StartX = (int)(ScreenRect.m_TopLeft.x / Scale) - 1;
 	int EndY = (int)(ScreenRect.m_BottomRight.y / Scale) + 1;
 	int EndX = (int)(ScreenRect.m_BottomRight.x / Scale) + 1;
-	if(!ExtendTiles)
-	{
-		StartY = std::max(0, StartY);
-		StartX = std::max(0, StartX);
-		EndY = std::min(h, EndY);
-		EndX = std::min(w, EndX);
-	}
+	if(EndX - StartX > Graphics()->ScreenWidth() / g_Config.m_GfxTextOverlay || EndY - StartY > Graphics()->ScreenHeight() / g_Config.m_GfxTextOverlay)
+		return; // its useless to render text at this distance
 
-	// adjust the texture shift according to mipmap level
-	float TexSize = 1024.0f;
-	float Frac = (1.25f / TexSize) * (1 / FinalTilesetScale);
-	float Nudge = (0.5f / TexSize) * (1 / FinalTilesetScale);
+	StartY = std::max(0, StartY);
+	StartX = std::max(0, StartX);
+	EndY = std::min(h, EndY);
+	EndX = std::min(w, EndX);
 
+	TextRender()->TextColor(1.0f, 1.0f, 1.0f, Alpha);
 	for(int y = StartY; y < EndY; y++)
+	{
 		for(int x = StartX; x < EndX; x++)
 		{
-			int mx = x;
-			int my = y;
-
-			if(ExtendTiles)
-			{
-				if(mx < 0)
-					mx = 0;
-				if(mx >= w)
-					mx = w - 1;
-				if(my < 0)
-					my = 0;
-				if(my >= h)
-					my = h - 1;
-			}
-
-			int c = mx + my * w;
-
-			const unsigned char Index = pTune[c].m_Type;
-
-			if(Index)
-			{
-				const unsigned char Number = pTune[c].m_Number;
-
-				if(Number == 0 || pTuneColorMapper == nullptr)
-					Graphics()->SetColor(Color);
-				else
-				{
-					uint8_t ColorIndex = pTuneColorMapper->TuneNumberToColorIndex(Number);
-					Graphics()->SetColor(pTuneColorMapper->TuneColorIndexToColor(ColorIndex).Multiply(Color));
-				}
-
-				int tx = Index % 16;
-				int ty = Index / 16;
-				int Px0 = tx * (1024 / 16);
-				int Py0 = ty * (1024 / 16);
-				int Px1 = Px0 + (1024 / 16) - 1;
-				int Py1 = Py0 + (1024 / 16) - 1;
-
-				float x0 = Nudge + Px0 / TexSize + Frac;
-				float y0 = Nudge + Py0 / TexSize + Frac;
-				float x1 = Nudge + Px1 / TexSize - Frac;
-				float y1 = Nudge + Py0 / TexSize + Frac;
-				float x2 = Nudge + Px1 / TexSize - Frac;
-				float y2 = Nudge + Py1 / TexSize - Frac;
-				float x3 = Nudge + Px0 / TexSize + Frac;
-				float y3 = Nudge + Py1 / TexSize - Frac;
-
-				if(Graphics()->HasTextureArraysSupport())
-				{
-					x0 = 0;
-					y0 = 0;
-					x1 = x0 + 1;
-					y1 = y0;
-					x2 = x0 + 1;
-					y2 = y0 + 1;
-					x3 = x0;
-					y3 = y0 + 1;
-				}
-
-				if(Graphics()->HasTextureArraysSupport())
-				{
-					Graphics()->QuadsSetSubsetFree(x0, y0, x1, y1, x2, y2, x3, y3, Index);
-					IGraphics::CQuadItem QuadItem(x * Scale, y * Scale, Scale, Scale);
-					Graphics()->QuadsTex3DDrawTL(&QuadItem, 1);
-				}
-				else
-				{
-					Graphics()->QuadsSetSubsetFree(x0, y0, x1, y1, x2, y2, x3, y3);
-					IGraphics::CQuadItem QuadItem(x * Scale, y * Scale, Scale, Scale);
-					Graphics()->QuadsDrawTL(&QuadItem, 1);
-				}
-			}
+			int c = x + y * w;
+			RenderTile(pTiles[c], x, y);
 		}
-
-	if(Graphics()->HasTextureArraysSupport())
-		Graphics()->QuadsTex3DEnd();
-	else
-		Graphics()->QuadsEnd();
+	}
+	TextRender()->TextColor(TextRender()->DefaultTextColor());
 	Graphics()->MapScreen(ScreenRect);
 }
 

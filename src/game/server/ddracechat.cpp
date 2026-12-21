@@ -38,9 +38,9 @@ void CGameContext::ConList(IConsole::IResult *pResult, void *pUserData)
 		return;
 
 	if(pResult->NumArguments() > 0)
-		pSelf->List(ClientId, pResult->GetString(0));
+		pSelf->List(pResult->GetString(0));
 	else
-		pSelf->List(ClientId, "");
+		pSelf->List("");
 }
 
 void CGameContext::ConHelp(IConsole::IResult *pResult, void *pUserData)
@@ -2250,6 +2250,36 @@ void CGameContext::ConPracticeToggleHitOthers(IConsole::IResult *pResult, void *
 		pChr->SetGrenadeHitDisabled(!pChr->GrenadeHitDisabled());
 	else if(str_comp(pResult->GetString(0), "laser") == 0)
 		pChr->SetLaserHitDisabled(!pChr->LaserHitDisabled());
+}
+
+void CGameContext::ConPracticeToggleTelegunGun(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = (CGameContext *)pUserData;
+	auto *pChr = pSelf->GetPracticeCharacter(pResult);
+	if(!pChr)
+		return;
+
+	pChr->SetTelegunGun(!pChr->HasTelegunGun());
+}
+
+void CGameContext::ConPracticeToggleTelegunGrenade(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = (CGameContext *)pUserData;
+	auto *pChr = pSelf->GetPracticeCharacter(pResult);
+	if(!pChr)
+		return;
+
+	pChr->SetTelegunGrenade(!pChr->HasTelegunGrenade());
+}
+
+void CGameContext::ConPracticeToggleTelegunLaser(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = (CGameContext *)pUserData;
+	auto *pChr = pSelf->GetPracticeCharacter(pResult);
+	if(!pChr)
+		return;
+
+	pChr->SetTelegunLaser(!pChr->HasTelegunLaser());
 }
 
 void CGameContext::ConPracticeAddWeapon(IConsole::IResult *pResult, void *pUserData)
