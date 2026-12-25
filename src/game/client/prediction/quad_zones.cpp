@@ -99,7 +99,9 @@ void CQuadZones::OnMapLoad(IMap *pMap)
 		if(!pGroup)
 			continue;
 
-		if(pGroup->m_Version >= 3)
+		// The map comes from the server: the loader only guarantees a v1 group, so the name is
+		// only there if the item is big enough to hold it
+		if(pGroup->m_Version >= 3 && m_pMap->GetItemSize(GroupsStart + GroupIndex) >= (int)sizeof(CMapItemGroup))
 		{
 			char aGroupName[sizeof(pGroup->m_aName)];
 			IntsToStr(pGroup->m_aName, std::size(pGroup->m_aName), aGroupName, std::size(aGroupName));
@@ -111,8 +113,11 @@ void CQuadZones::OnMapLoad(IMap *pMap)
 
 		for(int LayerIndex = 0; LayerIndex < pGroup->m_NumLayers; LayerIndex++)
 		{
-			const CMapItemLayer *pLayer = static_cast<CMapItemLayer *>(m_pMap->GetItem(LayersStart + pGroup->m_StartLayer + LayerIndex));
+			const int LayerItemIndex = LayersStart + pGroup->m_StartLayer + LayerIndex;
+			const CMapItemLayer *pLayer = static_cast<CMapItemLayer *>(m_pMap->GetItem(LayerItemIndex));
 			if(!pLayer || pLayer->m_Type != LAYERTYPE_QUADS)
+				continue;
+			if(m_pMap->GetItemSize(LayerItemIndex) < (int)sizeof(CMapItemLayerQuads))
 				continue;
 
 			const CMapItemLayerQuads *pQuadsLayer = reinterpret_cast<const CMapItemLayerQuads *>(pLayer);
@@ -132,6 +137,9 @@ void CQuadZones::OnMapLoad(IMap *pMap)
 			if(Type == (int)EPredictedZone::Num)
 				continue;
 
+			// m_NumQuads is whatever the map says, so it is only believed as far as the data goes
+			if(pQuadsLayer->m_NumQuads <= 0 || m_pMap->GetDataSize(pQuadsLayer->m_Data) / (int)sizeof(CQuad) < pQuadsLayer->m_NumQuads)
+				continue;
 			const CQuad *pQuads = static_cast<CQuad *>(m_pMap->GetDataSwapped(pQuadsLayer->m_Data));
 			if(!pQuads)
 				continue;

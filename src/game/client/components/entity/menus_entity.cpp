@@ -1527,7 +1527,9 @@ void CMenus::RenderSettingsStatusbar(CUIRect MainView)
 	}
 	CUIRect ButtonL, ButtonR;
 	StatusButtons.VSplitMid(&ButtonL, &ButtonR, MarginSmall);
-	if(DoButton_Menu(&s_AddButton, EcLocalize("Add Item"), 0, &ButtonL) && s_TypeSelectedOld >= 0)
+
+	if(DoButton_Menu(&s_AddButton, EcLocalize("Add Item"), 0, &ButtonL) && s_TypeSelectedOld >= 0 &&
+		(int)GameClient()->m_StatusBar.m_StatusBarItems.size() < STATUSBAR_MAX_SIZE - 1)
 	{
 		GameClient()->m_StatusBar.m_StatusBarItems.push_back(&GameClient()->m_StatusBar.m_StatusItemTypes[s_TypeSelectedOld]);
 		GameClient()->m_StatusBar.UpdateStatusBarScheme(g_Config.m_ClStatusBarScheme);

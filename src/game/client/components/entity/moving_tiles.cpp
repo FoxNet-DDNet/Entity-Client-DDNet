@@ -73,9 +73,13 @@ void CMovingTiles::OnMapLoad()
 		CMapItemGroup *pGroup = static_cast<CMapItemGroup *>(GameClient()->Map()->GetItem(GroupsStart + GroupIndex));
 		for(int LayerIndex = 0; LayerIndex < pGroup->m_NumLayers; LayerIndex++)
 		{
-			CMapItemLayer *pLayer = static_cast<CMapItemLayer *>(GameClient()->Map()->GetItem(LayersStart + pGroup->m_StartLayer + LayerIndex));
+			const int LayerItemIndex = LayersStart + pGroup->m_StartLayer + LayerIndex;
+			CMapItemLayer *pLayer = static_cast<CMapItemLayer *>(GameClient()->Map()->GetItem(LayerItemIndex));
 
 			if(pLayer->m_Type != LAYERTYPE_QUADS)
+				continue;
+			// the map comes from the server, the loader only guarantees the common layer header
+			if(GameClient()->Map()->GetItemSize(LayerItemIndex) < (int)sizeof(CMapItemLayerQuads))
 				continue;
 
 			char aLayerName[30];
@@ -93,7 +97,12 @@ void CMovingTiles::OnMapLoad()
 						continue;
 
 					// NumQuadLayers++;
+					// m_NumQuads is only believed as far as the data goes
+					if(pTilemap->m_NumQuads <= 0 || GameClient()->Map()->GetDataSize(pTilemap->m_Data) / (int)sizeof(CQuad) < pTilemap->m_NumQuads)
+						break;
 					CQuad *pQuads = (CQuad *)GameClient()->Map()->GetDataSwapped(pTilemap->m_Data);
+					if(!pQuads)
+						break;
 					for(int NumQuads = 0; NumQuads < pTilemap->m_NumQuads; NumQuads++)
 					{
 						const CQuad *pQuad = &pQuads[NumQuads];

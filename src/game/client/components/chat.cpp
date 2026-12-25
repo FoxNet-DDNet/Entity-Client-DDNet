@@ -1225,9 +1225,8 @@ void CChat::AddLine(int ClientId, int Team, const char *pLine)
 	}
 	else if(CurrentLine.m_ClientId == SILENT_MSG)
 	{
-		auto &LineAuthor = GameClient()->m_aClients[GameClient()->m_Snap.m_LocalClientId];
-
-		str_copy(CurrentLine.m_aName, LineAuthor.m_aName);
+		const int LocalId = GameClient()->m_Snap.m_LocalClientId;
+		str_copy(CurrentLine.m_aName, LocalId >= 0 ? GameClient()->m_aClients[LocalId].m_aName : Client()->PlayerName());
 		str_append(CurrentLine.m_aName, ": ");
 	}
 	else

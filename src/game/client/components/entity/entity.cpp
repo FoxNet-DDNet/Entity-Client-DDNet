@@ -49,7 +49,7 @@ static bool IsDiscordProcessName(const wchar_t *pProcessName)
 
 void CEClient::OnChatMessage(int ClientId, int Team, const char *pMsg)
 {
-	if(ClientId < 0 || ClientId > MAX_CLIENTS)
+	if(ClientId < 0 || ClientId >= MAX_CLIENTS)
 		return;
 
 	bool Highlighted = GameClient()->m_Chat.LineHighlighted(ClientId, pMsg);
@@ -62,9 +62,14 @@ void CEClient::OnChatMessage(int ClientId, int Team, const char *pMsg)
 	char aName[16];
 	str_copy(aName, GameClient()->m_aClients[ClientId].m_aName, sizeof(aName));
 
-	if(!str_comp(aName, GameClient()->m_aClients[GameClient()->m_aLocalIds[0]].m_aName))
+	// the local ids are -1 until a snapshot names them, and a server can whisper before that
+	const int MainId = GameClient()->m_aLocalIds[0];
+	const int DummyId = GameClient()->m_aLocalIds[1];
+	if(MainId < 0)
 		return;
-	if(Client()->DummyConnected() && !str_comp(aName, GameClient()->m_aClients[GameClient()->m_aLocalIds[1]].m_aName))
+	if(!str_comp(aName, GameClient()->m_aClients[MainId].m_aName))
+		return;
+	if(Client()->DummyConnected() && DummyId >= 0 && !str_comp(aName, GameClient()->m_aClients[DummyId].m_aName))
 		return;
 
 	bool HiddenMessage = GameClient()->m_WarList.m_WarPlayers[ClientId].m_IsMuted;
@@ -139,6 +144,8 @@ void CEClient::AutoJoinTeam()
 		return;
 
 	int Local = GameClient()->m_Snap.m_LocalClientId;
+	if(Local < 0)
+		return;
 
 	for(int ClientId = 0; ClientId < MAX_CLIENTS; ClientId++)
 	{
@@ -360,7 +367,7 @@ void CEClient::UpdateRainbow()
 
 	if(Client()->State() == IClient::STATE_ONLINE)
 	{
-		if(g_Config.m_ClServerRainbow && m_RainbowDelay < time_get() && m_LastMovement + time_freq() * 30 > time_get() && !GameClient()->m_aClients[GameClient()->m_Snap.m_LocalClientId].m_Afk)
+		if(g_Config.m_ClServerRainbow && m_RainbowDelay < time_get() && m_LastMovement + time_freq() * 30 > time_get() && GameClient()->m_Snap.m_LocalClientId >= 0 && !GameClient()->m_aClients[GameClient()->m_Snap.m_LocalClientId].m_Afk)
 		{
 			if(m_RainbowBody[g_Config.m_ClDummy] || m_RainbowFeet[g_Config.m_ClDummy])
 			{

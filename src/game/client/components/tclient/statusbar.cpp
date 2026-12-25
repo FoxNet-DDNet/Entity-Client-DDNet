@@ -1,5 +1,8 @@
 #include "statusbar.h"
 
+#include <base/mem.h>
+#include <base/str.h>
+
 #include <engine/graphics.h>
 #include <engine/shared/config.h>
 
@@ -57,9 +60,15 @@ float CStatusBar::GetDurationWidth(int Duration)
 											    s_TextWidthM;
 }
 
+// EClient
+bool CStatusBar::HasPlayer() const
+{
+	return m_PlayerId >= 0 && m_PlayerId < MAX_CLIENTS && GameClient()->m_Snap.m_apPlayerInfos[m_PlayerId];
+}
+
 float CStatusBar::AngleWidth()
 {
-	if(GameClient()->m_Snap.m_SpecInfo.m_SpectatorId == SPEC_FREEVIEW)
+	if(!HasPlayer())
 		return 0.0f;
 
 	return TextRender()->TextWidth(m_FontSize, "000.00");
@@ -113,7 +122,7 @@ void CStatusBar::AngleRender()
 
 float CStatusBar::PingWidth()
 {
-	if(!GameClient()->m_Snap.m_apPlayerInfos[m_PlayerId])
+	if(!HasPlayer())
 		return 0.0f;
 
 	return TextRender()->TextWidth(m_FontSize, "0000");
@@ -148,7 +157,7 @@ void CStatusBar::LocalTimeRender()
 	static char s_aTimeBuf[12];
 	str_timestamp_format(s_aTimeBuf, sizeof(s_aTimeBuf), g_Config.m_ClStatusBar12HourClock ? (g_Config.m_ClStatusBarLocalTimeSeconds ? "%I:%M:%S %p" : "%I:%M %p") : (g_Config.m_ClStatusBarLocalTimeSeconds ? "%H:%M:%S" : "%H:%M"));
 	if(s_aTimeBuf[0] == '0')
-		str_copy(s_aTimeBuf, &s_aTimeBuf[1], sizeof(s_aTimeBuf) - 1);
+		mem_move(s_aTimeBuf, &s_aTimeBuf[1], str_length(s_aTimeBuf)); // EClient: overlapping, so not str_copy
 	TextRender()->Text(m_CursorX, m_CursorY, m_FontSize, s_aTimeBuf);
 }
 
@@ -198,7 +207,7 @@ void CStatusBar::FPSRender()
 
 float CStatusBar::PositionWidth()
 {
-	if(!GameClient()->m_Snap.m_apPlayerInfos[m_PlayerId])
+	if(!HasPlayer())
 		return 0.0f;
 
 	return TextRender()->TextWidth(m_FontSize, "-0000.00, -0000.00");
@@ -218,7 +227,7 @@ void CStatusBar::PositionRender()
 
 float CStatusBar::VelocityWidth()
 {
-	if(!GameClient()->m_Snap.m_apPlayerInfos[m_PlayerId])
+	if(!HasPlayer())
 		return 0.0f;
 
 	return TextRender()->TextWidth(m_FontSize, "+00.00, +00.00");
@@ -328,7 +337,8 @@ void CStatusBar::UpdateStatusBarScheme(char *pScheme)
 	int Index = 0;
 	for(CStatusItem *&pItem : m_StatusBarItems)
 	{
-		if(Index >= STATUSBAR_MAX_SIZE)
+		// EClient: the last byte of the scheme is its terminator
+		if(Index >= STATUSBAR_MAX_SIZE - 1)
 			break;
 		pScheme[Index++] = pItem->m_aLetters[0];
 	}

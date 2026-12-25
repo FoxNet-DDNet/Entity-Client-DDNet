@@ -119,6 +119,9 @@ void CChatBubbles::AddBubble(int ClientId, int Team, const char *pText)
 	{
 		Color = ColorRGBA(0.7f, 0.7f, 1.0f, 1.0f);
 		ClientId = GameClient()->m_Snap.m_LocalClientId; // Set ClientId to local client for whisper send
+		// a server can send this before any snapshot told us who we are
+		if(ClientId < 0 || ClientId >= MAX_CLIENTS)
+			return;
 	}
 	else // regular message
 		Color = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_ClMessageColor));

@@ -39,7 +39,9 @@ bool BgDrawFile::Read(const std::function<bool(char *pBuf, int Length)> &ReadLin
 			continue; // Need x and y
 		Data.emplace_back(x, y, w, r, g, b, a);
 	}
-	return true;
+	// EClient: a run of comments or unreadable lines yields no point, and the item is built from
+	// its first one
+	return !Data.empty();
 }
 bool BgDrawFile::Write(FILE *pFile, const CBgDrawItemData &Data)
 {

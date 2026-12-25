@@ -79,6 +79,8 @@ private:
 	 * @return true when this is a practice tee, whose aim is worth asking for properly as well.
 	 */
 	bool ReadoutCharacters(const CNetObj_Character **ppPrev, const CNetObj_Character **ppCur, float *pIntraTick) const;
+	// EClient: whether m_PlayerId names a player, which it does not while spectating in free view
+	bool HasPlayer() const;
 	float m_FontSize = 12.0f;
 	float m_CursorX, m_CursorY, m_BarX = 0.0f, m_BarY;
 	float m_Width, m_Height;

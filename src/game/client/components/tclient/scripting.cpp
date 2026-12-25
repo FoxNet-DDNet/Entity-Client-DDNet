@@ -78,11 +78,13 @@ private:
 		}
 		else if(Str == "team")
 		{
-			return GameClient()->m_aClients[GameClient()->m_aLocalIds[g_Config.m_ClDummy]].m_Team;
+			const int LocalId = GameClient()->m_aLocalIds[g_Config.m_ClDummy];
+			return LocalId >= 0 ? GameClient()->m_aClients[LocalId].m_Team : (int)TEAM_SPECTATORS;
 		}
 		if(Str == "ddnet_team")
 		{
-			return GameClient()->m_Teams.Team(GameClient()->m_aLocalIds[g_Config.m_ClDummy]);
+			const int LocalId = GameClient()->m_aLocalIds[g_Config.m_ClDummy];
+			return LocalId >= 0 ? GameClient()->m_Teams.Team(LocalId) : (int)TEAM_FLOCK;
 		}
 		if(Str == "map")
 		{
