@@ -946,7 +946,7 @@ void CScoreboard::RenderScoreboard(CUIRect Scoreboard, int Team, int CountStart,
 						float y = Row.y + (Row.h - MuteSize) / 2.0f;
 
 						IGraphics::CQuadItem QuadItem(x, y, MuteSize, MuteSize);
-						Graphics()->QuadsDrawTL(&QuadItem, 2);
+						Graphics()->QuadsDrawTL(&QuadItem, 1);
 						Graphics()->QuadsEnd();
 					}
 					if(GameClient()->m_aClients[pInfo->m_ClientId].m_IsEntityClientUser && g_Config.m_ClClientUsersScoreboard)
@@ -962,7 +962,7 @@ void CScoreboard::RenderScoreboard(CUIRect Scoreboard, int Team, int CountStart,
 						float y = Row.y + (Row.h - MuteSize) / 2.0f;
 
 						IGraphics::CQuadItem QuadItem(x, y, MuteSize, MuteSize);
-						Graphics()->QuadsDrawTL(&QuadItem, 2);
+						Graphics()->QuadsDrawTL(&QuadItem, 1);
 						Graphics()->QuadsEnd();
 					}
 				}
