@@ -1,5 +1,6 @@
 #include "bg_draw.h"
 
+#include <base/color.h>
 #include <base/io.h>
 #include <base/system.h>
 
@@ -8,295 +9,285 @@
 #include <engine/graphics.h>
 #include <engine/shared/config.h>
 
-#include <game/client/animstate.h>
 #include <game/client/components/tclient/bg_draw_file.h>
 #include <game/client/gameclient.h>
-#include <game/client/render.h>
-#include <game/localization.h>
 
 #include <algorithm>
-#include <array>
+#include <cmath>
 #include <deque>
-#include <vector>
 
-#define MAX_ITEMS_TO_LOAD 65536
+static constexpr int MAX_ITEMS_TO_LOAD = 65536;
+static constexpr float AUTO_SAVE_INTERVAL = 60.0f;
+// Rendering a quad container without buffer objects copies it into a fixed vertex array
+// (CCommandBuffer::MAX_VERTICES, 6 vertices per quad), so stay well below that
+static constexpr int MAX_QUADS_PER_CONTAINER = 4096;
+// QuadsDrawFreeform writes before it checks for space, so stream in small chunks
+static constexpr int MAX_QUADS_PER_STREAM = 256;
+// Max angle covered by one segment of an arc
+static constexpr float ARC_SEGMENT_ANGLE = pi / 8.0f;
 
-constexpr float AUTO_SAVE_INTERVAL = 60.0f;
-
-static float cross(vec2 A, vec2 B)
+static float Cross(vec2 A, vec2 B)
 {
 	return A.x * B.y - A.y * B.x;
 }
 
-static bool line_intersects(vec2 A, vec2 B, vec2 C, vec2 D)
+static bool SegmentsIntersect(vec2 A, vec2 B, vec2 C, vec2 D)
 {
 	const vec2 R = B - A;
 	const vec2 S = D - C;
-	const vec2 Ac = C - A;
-	const float Denom = cross(R, S);
-	const float Num1 = cross(Ac, S);
-	const float Num2 = cross(Ac, R);
+	const float Denom = Cross(R, S);
 	if(Denom == 0.0f)
 		return false;
-	float T = Num1 / Denom;
-	float U = Num2 / Denom;
-	return (T >= 0.0f && T <= 1.0f) && (U >= 0.0f && U <= 1.0f);
+	const vec2 Ac = C - A;
+	const float T = Cross(Ac, S) / Denom;
+	const float U = Cross(Ac, R) / Denom;
+	return T >= 0.0f && T <= 1.0f && U >= 0.0f && U <= 1.0f;
 }
 
-class CBoundingBox
+static float PointSegmentDistance(vec2 P, vec2 A, vec2 B)
 {
-public:
-	vec2 m_Min = vec2(0.0f, 0.0f);
-	vec2 m_Max = vec2(0.0f, 0.0f);
-	void ExtendBoundingBox(vec2 Pos, float Radius)
-	{
-		const vec2 MinPos = Pos - vec2(Radius, Radius);
-		const vec2 MaxPos = Pos + vec2(Radius, Radius);
-		if(m_Min == m_Max)
-		{
-			m_Min = MinPos;
-			m_Max = MaxPos;
-			return;
-		}
-		if(MinPos.x < m_Min.x)
-			m_Min.x = MinPos.x;
-		if(MinPos.y < m_Min.y)
-			m_Min.y = MinPos.y;
-		if(MaxPos.x > m_Max.x)
-			m_Max.x = MaxPos.x;
-		if(MaxPos.y > m_Max.y)
-			m_Max.y = MaxPos.y;
-	}
-};
+	vec2 Closest;
+	if(!closest_point_on_line(A, B, P, Closest))
+		return distance(P, A);
+	return distance(P, Closest);
+}
 
-class CPathContainer
+static float SegmentSegmentDistance(vec2 A, vec2 B, vec2 C, vec2 D)
 {
-private:
-	static constexpr int MAX_QUADS_PER_CONTAINER = 512; // Don't crash on OGL
-	std::vector<int> m_vQuadContainerIndexes;
-	int m_QuadCount = 0;
-	IGraphics &m_Graphics;
-	void Clear()
-	{
-		for(int QuadContainerIndex : m_vQuadContainerIndexes)
-			m_Graphics.DeleteQuadContainer(QuadContainerIndex);
-		m_vQuadContainerIndexes.clear();
-		m_QuadCount = 0;
-	}
-	void Upload()
-	{
-		int &QuadContainerIndex = *(m_vQuadContainerIndexes.end() - 1);
-		m_Graphics.QuadContainerUpload(QuadContainerIndex);
-	}
-	void AddQuads(IGraphics::CFreeformItem *pFreeformItem, int Count, ColorRGBA Color)
-	{
-		m_QuadCount += Count;
-		if(m_vQuadContainerIndexes.empty())
-		{
-			m_vQuadContainerIndexes.push_back(m_Graphics.CreateQuadContainer(false));
-		}
-		else if(m_QuadCount > MAX_QUADS_PER_CONTAINER)
-		{
-			int &QuadContainerIndex = *(m_vQuadContainerIndexes.end() - 1);
-			m_Graphics.QuadContainerUpload(QuadContainerIndex);
-			m_vQuadContainerIndexes.push_back(m_Graphics.CreateQuadContainer(false));
-			m_QuadCount = 0;
-		}
-		int &QuadContainerIndex = *(m_vQuadContainerIndexes.end() - 1);
-		m_Graphics.SetColor(Color);
-		m_Graphics.QuadContainerAddQuads(QuadContainerIndex, pFreeformItem, Count);
-	}
-	void AddCircle(vec2 Pos, float Angle1, float Angle2, float Width, ColorRGBA Color)
-	{
-		const float Radius = Width / 2.0f;
-		const int Segments = (int)(std::fabs(Angle2 - Angle1) / (pi / 8.0f));
-		const float SegmentAngle = (Angle2 - Angle1) / Segments;
-		IGraphics::CFreeformItem FreeformItems[20];
-		for(int i = 0; i < Segments; ++i)
-		{
-			const float A1 = Angle1 + (float)i * SegmentAngle;
-			const float A2 = A1 + SegmentAngle;
-			const vec2 P1 = Pos + direction(A1) * Radius;
-			const vec2 P2 = Pos + direction(A2) * Radius;
-			FreeformItems[i] = IGraphics::CFreeformItem(P1.x, P1.y, P2.x, P2.y, Pos.x, Pos.y, Pos.x, Pos.y);
-		}
-		AddQuads(FreeformItems, Segments, Color);
-	}
-
-public:
-	CPathContainer(IGraphics &Graphics) :
-		m_Graphics(Graphics) {}
-	void Update(const CBgDrawItemData &Data)
-	{
-		Clear();
-		if(Data.empty())
-		{
-			return;
-		}
-		size_t i = 0;
-		auto SPTGetPt = [&](SPT_pt *pPt) {
-			if(i >= Data.size())
-				return false;
-			pPt->color = {Data[i].r, Data[i].g, Data[i].b, Data[i].a};
-			pPt->pos = {Data[i].x, Data[i].y};
-			pPt->w = Data[i].w;
-			i += 1;
-			return true;
-		};
-		auto SPTAddQuad = [&](SPT_quad Quad, SPT_color Color) {
-			IGraphics::CFreeformItem FreeformItem(
-				Quad.a.x, Quad.a.y,
-				Quad.b.x, Quad.b.y,
-				Quad.d.x, Quad.d.y,
-				Quad.c.x, Quad.c.y);
-			AddQuads(&FreeformItem, 1, {Color.r, Color.g, Color.b, Color.a});
-			return true;
-		};
-		auto SPTAddArc = [&](SPT_vec2 Pos, float A1, float A2, float R, SPT_color Color) {
-			AddCircle({Pos.x, Pos.y}, A1, A2, R * 2.0f, {Color.r, Color.g, Color.b, Color.a});
-			return true;
-		};
-		SPT_prims(SPTGetPt, SPTAddQuad, SPTAddArc);
-		Upload();
-	}
-	void Render()
-	{
-		for(int QuadContainerIndex : m_vQuadContainerIndexes)
-			m_Graphics.RenderQuadContainer(QuadContainerIndex, -1);
-	}
-	~CPathContainer()
-	{
-		Clear();
-	}
-};
+	if(SegmentsIntersect(A, B, C, D))
+		return 0.0f;
+	return std::min(
+		std::min(PointSegmentDistance(A, C, D), PointSegmentDistance(B, C, D)),
+		std::min(PointSegmentDistance(C, A, B), PointSegmentDistance(D, A, B)));
+}
 
 class CBgDrawItem
 {
 private:
-	CGameClient &m_This;
-
-	int m_Drawing = true;
-
-	CBoundingBox m_BoundingBox;
-	CPathContainer m_PathContainer;
+	IGraphics &m_Graphics;
 	CBgDrawItemData m_Data;
 
-	float CurrentWidth() const
+	// Tessellated geometry, kept on the CPU only while the stroke is being drawn
+	std::vector<IGraphics::CFreeformItem> m_vQuads;
+	std::vector<ColorRGBA> m_vColors;
+	// GPU geometry, built once when the stroke is finished
+	std::vector<int> m_vQuadContainers;
+
+	vec2 m_BoundsMin = vec2(0.0f, 0.0f);
+	vec2 m_BoundsMax = vec2(0.0f, 0.0f);
+	bool m_Active = true;
+
+	void AddQuad(const IGraphics::CFreeformItem &Quad, ColorRGBA Color)
 	{
-		return (float)g_Config.m_EcBgDrawWidth * m_This.m_Camera.m_Zoom;
+		m_vQuads.push_back(Quad);
+		m_vColors.push_back(Color);
 	}
-	ColorRGBA CurrentColor() const
+
+	void AddArc(vec2 Pos, float Angle1, float Angle2, float Radius, ColorRGBA Color)
 	{
-		return color_cast<ColorRGBA>(ColorHSLA(g_Config.m_EcBgDrawColor));
+		const int Segments = std::max(1, (int)std::ceil(std::fabs(Angle2 - Angle1) / ARC_SEGMENT_ANGLE));
+		const float SegmentAngle = (Angle2 - Angle1) / Segments;
+		vec2 P1 = Pos + direction(Angle1) * Radius;
+		for(int i = 1; i <= Segments; ++i)
+		{
+			const vec2 P2 = Pos + direction(Angle1 + (float)i * SegmentAngle) * Radius;
+			AddQuad(IGraphics::CFreeformItem(P1.x, P1.y, P2.x, P2.y, Pos.x, Pos.y, Pos.x, Pos.y), Color);
+			P1 = P2;
+		}
+	}
+
+	struct STessellateState
+	{
+		CBgDrawItem *m_pItem;
+		size_t m_Index;
+	};
+
+	static bool SptGetPoint(SPT_pt *pPt, void *pUser)
+	{
+		STessellateState &State = *(STessellateState *)pUser;
+		const CBgDrawItemData &Data = State.m_pItem->m_Data;
+		if(State.m_Index >= Data.size())
+			return false;
+		const CBgDrawItemDataPoint &Point = Data[State.m_Index++];
+		pPt->pos = {Point.x, Point.y};
+		pPt->w = Point.w;
+		pPt->color = {Point.r, Point.g, Point.b, Point.a};
+		return true;
+	}
+
+	static bool SptAddQuad(SPT_quad Quad, SPT_color Color, void *pUser)
+	{
+		STessellateState &State = *(STessellateState *)pUser;
+		State.m_pItem->AddQuad(IGraphics::CFreeformItem(Quad.a.x, Quad.a.y, Quad.b.x, Quad.b.y, Quad.d.x, Quad.d.y, Quad.c.x, Quad.c.y),
+			ColorRGBA(Color.r, Color.g, Color.b, Color.a));
+		return true;
+	}
+
+	static bool SptAddArc(SPT_vec2 Pos, float Angle1, float Angle2, float Radius, SPT_color Color, void *pUser)
+	{
+		STessellateState &State = *(STessellateState *)pUser;
+		State.m_pItem->AddArc(vec2(Pos.x, Pos.y), Angle1, Angle2, Radius, ColorRGBA(Color.r, Color.g, Color.b, Color.a));
+		return true;
+	}
+
+	void Tessellate()
+	{
+		m_vQuads.clear();
+		m_vColors.clear();
+		STessellateState State = {this, 0};
+		SPT_prims(SptGetPoint, SptAddQuad, SptAddArc, &State);
+	}
+
+	void ExtendBounds(const CBgDrawItemDataPoint &Point)
+	{
+		const vec2 Radius = vec2(Point.w, Point.w) / 2.0f;
+		m_BoundsMin.x = std::min(m_BoundsMin.x, Point.x - Radius.x);
+		m_BoundsMin.y = std::min(m_BoundsMin.y, Point.y - Radius.y);
+		m_BoundsMax.x = std::max(m_BoundsMax.x, Point.x + Radius.x);
+		m_BoundsMax.y = std::max(m_BoundsMax.y, Point.y + Radius.y);
+	}
+
+	// Calls Func(Offset, Count, Color) for each run of quads with the same color, at most MaxCount long
+	template<typename F>
+	void ForEachColorRun(int MaxCount, F &&Func) const
+	{
+		const int Num = (int)m_vQuads.size();
+		int Start = 0;
+		while(Start < Num)
+		{
+			int End = Start + 1;
+			while(End < Num && End - Start < MaxCount && m_vColors[End] == m_vColors[Start])
+				++End;
+			Func(Start, End - Start, m_vColors[Start]);
+			Start = End;
+		}
+	}
+
+	void Upload()
+	{
+		int Container = -1;
+		int ContainerQuads = 0;
+		ForEachColorRun(MAX_QUADS_PER_CONTAINER, [&](int Offset, int Count, ColorRGBA Color) {
+			if(Container == -1 || ContainerQuads + Count > MAX_QUADS_PER_CONTAINER)
+			{
+				if(Container != -1)
+					m_Graphics.QuadContainerUpload(Container);
+				Container = m_Graphics.CreateQuadContainer(false);
+				m_vQuadContainers.push_back(Container);
+				ContainerQuads = 0;
+			}
+			m_Graphics.SetColor(Color);
+			m_Graphics.QuadContainerAddQuads(Container, &m_vQuads[Offset], Count);
+			ContainerQuads += Count;
+		});
+		if(Container != -1)
+			m_Graphics.QuadContainerUpload(Container);
 	}
 
 public:
-	bool m_Killed = false;
 	float m_SecondsAge = 0.0f;
+	bool m_Killed = false;
+
+	CBgDrawItem(IGraphics &Graphics, const CBgDrawItemDataPoint &StartPoint) :
+		m_Graphics(Graphics)
+	{
+		m_BoundsMin = m_BoundsMax = StartPoint.Pos();
+		ExtendBounds(StartPoint);
+		m_Data.push_back(StartPoint);
+		Tessellate();
+	}
+	// Builds a finished item straight from loaded data
+	CBgDrawItem(IGraphics &Graphics, CBgDrawItemData &&Data) :
+		m_Graphics(Graphics), m_Data(std::move(Data))
+	{
+		dbg_assert(!m_Data.empty(), "Empty bg draw item");
+		m_BoundsMin = m_BoundsMax = m_Data[0].Pos();
+		for(const CBgDrawItemDataPoint &Point : m_Data)
+			ExtendBounds(Point);
+		Tessellate();
+		Finish();
+	}
+	CBgDrawItem(const CBgDrawItem &) = delete;
+	CBgDrawItem &operator=(const CBgDrawItem &) = delete;
+	~CBgDrawItem()
+	{
+		for(int &Container : m_vQuadContainers)
+			m_Graphics.DeleteQuadContainer(Container);
+	}
 
 	const CBgDrawItemData &Data() const { return m_Data; }
-	const CBoundingBox &BoundingBox() const { return m_BoundingBox; }
+	bool IsActive() const { return m_Active; }
+	bool IsFull() const { return m_Data.size() >= BG_DRAW_MAX_POINTS_PER_ITEM; }
 
-	bool PenUp(const CBgDrawItemDataPoint &Point)
+	// Returns whether the stroke changed
+	bool AddPoint(const CBgDrawItemDataPoint &Point)
 	{
-		if(!m_Drawing)
+		if(!m_Active || IsFull())
 			return false;
-		m_Drawing = false;
-		m_PathContainer.Update(m_Data);
-		return true;
-	}
-	bool PenUp(vec2 Pos)
-	{
-		return PenUp({Pos, CurrentWidth(), CurrentColor()});
-	}
-	bool MoveTo(const CBgDrawItemDataPoint &Point)
-	{
-		if(!m_Drawing)
+		const CBgDrawItemDataPoint &Last = m_Data.back();
+		if(Last.x == Point.x && Last.y == Point.y)
 			return false;
-		if(m_Data.size() > BG_DRAW_MAX_POINTS_PER_ITEM)
-			return PenUp(Point.Pos());
-		if(m_Data.size() >= 2 && distance((m_Data.end() - 2)->Pos(), (m_Data.end() - 1)->Pos()) < Point.w * 0.75f)
-			*(m_Data.end() - 1) = Point;
+		// Merge tiny movements into the last point so slow strokes don't pile up points
+		if(m_Data.size() >= 2 && distance(m_Data[m_Data.size() - 2].Pos(), Point.Pos()) < Point.w * 0.75f)
+			m_Data.back() = Point;
 		else
-			m_Data.emplace_back(Point);
-		m_PathContainer.Update(m_Data);
+			m_Data.push_back(Point);
+		ExtendBounds(Point);
+		Tessellate();
 		return true;
 	}
-	bool MoveTo(vec2 Pos)
+
+	void Finish()
 	{
-		return MoveTo(CBgDrawItemDataPoint(Pos, CurrentWidth(), CurrentColor()));
+		if(!m_Active)
+			return;
+		m_Active = false;
+		Upload();
+		m_vQuads.clear();
+		m_vQuads.shrink_to_fit();
+		m_vColors.clear();
+		m_vColors.shrink_to_fit();
 	}
-	bool PointIntersect(const vec2 Pos, const float Radius) const
+
+	bool InView(const CScreenRect &Screen) const
 	{
-		if(m_Data.empty())
-			return true;
+		return m_BoundsMin.x < Screen.m_BottomRight.x && m_BoundsMax.x > Screen.m_TopLeft.x &&
+		       m_BoundsMin.y < Screen.m_BottomRight.y && m_BoundsMax.y > Screen.m_TopLeft.y;
+	}
+
+	// Whether the segment A-B, thickened by Radius, touches the stroke
+	bool Intersects(vec2 A, vec2 B, float Radius) const
+	{
+		if(std::min(A.x, B.x) - Radius > m_BoundsMax.x || std::max(A.x, B.x) + Radius < m_BoundsMin.x ||
+			std::min(A.y, B.y) - Radius > m_BoundsMax.y || std::max(A.y, B.y) + Radius < m_BoundsMin.y)
+			return false;
 		if(m_Data.size() == 1)
-			return distance(m_Data[0].Pos(), Pos) < m_Data[0].w + Radius;
-		vec2 C, D = m_Data[0].Pos();
-		for(auto It = std::next(m_Data.begin()); It != m_Data.end(); ++It)
+			return PointSegmentDistance(m_Data[0].Pos(), A, B) < Radius + m_Data[0].w / 2.0f;
+		for(size_t i = 1; i < m_Data.size(); ++i)
 		{
-			const CBgDrawItemDataPoint &Point = *It;
-			C = D;
-			D = Point.Pos();
-			vec2 Closest;
-			if(!closest_point_on_line(C, D, Pos, Closest))
-				continue;
-			if(distance(Closest, Pos) < Radius + Point.w)
+			const float Width = std::max(m_Data[i - 1].w, m_Data[i].w) / 2.0f;
+			if(SegmentSegmentDistance(A, B, m_Data[i - 1].Pos(), m_Data[i].Pos()) < Radius + Width)
 				return true;
 		}
 		return false;
 	}
-	bool LineIntersect(const vec2 A, const vec2 B) const
-	{
-		if(m_Data.empty())
-			return true;
-		if(m_Data.size() == 1)
-		{
-			vec2 P = m_Data[0].Pos();
-			vec2 Closest;
-			if(!closest_point_on_line(A, B, P, Closest))
-				return false;
-			return distance(Closest, P) < m_Data[0].w;
-		}
-		vec2 C, D = m_Data[0].Pos();
-		for(auto It = std::next(m_Data.begin()); It != m_Data.end(); ++It)
-		{
-			const CBgDrawItemDataPoint &Point = *It;
-			C = D;
-			D = Point.Pos();
-			if(line_intersects(A, B, C, D))
-				return true;
-		}
-		return false;
-	}
+
 	void Render()
 	{
-		m_PathContainer.Render();
-	}
-
-	CBgDrawItem() = delete;
-	CBgDrawItem(CGameClient &This, vec2 StartPos) :
-		m_This(This), m_PathContainer(*This.Graphics())
-	{
-		m_BoundingBox.ExtendBoundingBox(StartPos, CurrentWidth());
-		m_Data.emplace_back(StartPos, CurrentWidth(), CurrentColor());
-	}
-	CBgDrawItem(CGameClient &This, CBgDrawItemDataPoint StartPoint) :
-		CBgDrawItem(This, StartPoint.Pos())
-	{
-		m_Data.clear();
-		m_Data.push_back(StartPoint);
-	}
-	CBgDrawItem(CGameClient &This, const CBgDrawItemData &Data) :
-		CBgDrawItem(This, Data[0])
-	{
-		if(Data.size() > 1)
-			for(auto It = Data.begin() + 1; It != Data.end() - 1; ++It)
-			{
-				const CBgDrawItemDataPoint &Point = *It;
-				MoveTo(Point);
-			}
-		PenUp(Data.back());
+		if(!m_Active)
+		{
+			for(int Container : m_vQuadContainers)
+				m_Graphics.RenderQuadContainer(Container, -1);
+			return;
+		}
+		if(m_vQuads.empty())
+			return;
+		m_Graphics.QuadsBegin();
+		ForEachColorRun(MAX_QUADS_PER_STREAM, [&](int Offset, int Count, ColorRGBA Color) {
+			m_Graphics.SetColor(Color);
+			m_Graphics.QuadsDrawFreeform(&m_vQuads[Offset], Count);
+		});
+		m_Graphics.QuadsEnd();
 	}
 };
 
@@ -357,51 +348,53 @@ static IOHANDLE BgDrawOpenFile(CGameClient &This, const char *pFilename, int Fla
 	dbg_assert(Flags == IOFLAG_WRITE || Flags == IOFLAG_READ, "Flags must be either read or write");
 	if(Flags == IOFLAG_WRITE)
 	{
-		// Create folder
 		if(!This.Storage()->CreateFolder("bgdraw", IStorage::TYPE_SAVE))
-			This.Echo(("Failed to create bgdraw folder"));
+			This.Echo("Failed to create bgdraw folder");
 	}
 	return This.Storage()->OpenFile(aFilename, Flags, IStorage::TYPE_SAVE);
 }
 
 bool CBgDraw::Save(const char *pFilename, bool Verbose)
 {
-	if(m_pvItems->empty())
+	if(Verbose)
 	{
-		if(Verbose)
-			GameClient()->Echo(("No items to write"));
+		// Explicit save: may target any file, so always write
+		if(m_vpItems.empty())
+		{
+			GameClient()->Echo("No items to write");
+			return false;
+		}
+	}
+	else if(!m_Dirty)
+	{
 		return false;
 	}
-	if(!m_Dirty)
-	{
-		if(Verbose)
-			GameClient()->Echo(("No changes since last save"));
-		return false;
-	}
-	m_Dirty = false;
 	IOHANDLE Handle = BgDrawOpenFile(*GameClient(), pFilename, IOFLAG_WRITE);
 	if(!Handle)
 		return false;
 	int Written = 0;
 	bool Success = true;
 	char aMsg[256];
-	for(const CBgDrawItem &Item : *m_pvItems)
+	// Writing an empty file is intended: it keeps erased drawings from coming back on the next load
+	for(const auto &pItem : m_vpItems)
 	{
-		if(!BgDrawFile::Write(Handle, Item.Data()))
+		if(!BgDrawFile::Write(Handle, pItem->Data()))
 		{
-			str_format(aMsg, sizeof(aMsg), ("Writing item %d failed"), Written);
+			str_format(aMsg, sizeof(aMsg), "Writing item %d failed", Written);
 			GameClient()->Echo(aMsg);
 			Success = false;
 			break;
 		}
 		Written += 1;
 	}
+	io_close(Handle);
+	if(Success)
+		m_Dirty = false;
 	if(Verbose || !Success)
 	{
-		str_format(aMsg, sizeof(aMsg), ("Written %d items"), Written);
+		str_format(aMsg, sizeof(aMsg), "Written %d items", Written);
 		GameClient()->Echo(aMsg);
 	}
-	io_close(Handle);
 	return Success;
 }
 
@@ -412,69 +405,74 @@ bool CBgDraw::Load(const char *pFilename, bool Verbose)
 	IOHANDLE Handle = BgDrawOpenFile(*GameClient(), pFilename, IOFLAG_READ);
 	if(!Handle)
 		return false;
+	// Only the newest items fit, so only keep those
+	const int MaxItems = g_Config.m_EcBgDrawMaxItems;
 	std::deque<CBgDrawItemData> Queue;
-	int ItemsLoaded = 0;
-	int ItemsDiscarded = 0;
+	int ItemsRead = 0;
+	CBgDrawItemData Data;
+	while(ItemsRead < MAX_ITEMS_TO_LOAD && BgDrawFile::Read(Handle, Data))
 	{
-		CBgDrawItemData Data;
-		while(BgDrawFile::Read(Handle, Data) && (ItemsLoaded++) < MAX_ITEMS_TO_LOAD)
-		{
-			if((int)Queue.size() > g_Config.m_EcBgDrawMaxItems)
-			{
-				ItemsDiscarded += 1;
-				Queue.pop_front();
-			}
-			Queue.push_back(Data);
-		}
+		ItemsRead += 1;
+		Queue.push_back(std::move(Data));
+		Data = CBgDrawItemData();
+		if((int)Queue.size() > MaxItems)
+			Queue.pop_front();
 	}
 	io_close(Handle);
-	MakeSpaceFor(Queue.size());
-	for(const CBgDrawItemData &Data : Queue)
-		AddItem(*GameClient(), Data);
+	const int ItemsDiscarded = ItemsRead - (int)Queue.size();
+	MakeSpaceFor((int)Queue.size());
+	for(CBgDrawItemData &ItemData : Queue)
+		AddItem(std::make_unique<CBgDrawItem>(*Graphics(), std::move(ItemData)));
 	if(Verbose)
 	{
 		char aInfo[256];
 		if(ItemsDiscarded == 0)
-			str_format(aInfo, sizeof(aInfo), "Loaded %d items", ItemsLoaded);
+			str_format(aInfo, sizeof(aInfo), "Loaded %d items", ItemsRead);
 		else
-			str_format(aInfo, sizeof(aInfo), "Loaded %d items (discarded %d items)", ItemsLoaded - ItemsDiscarded, ItemsDiscarded);
+			str_format(aInfo, sizeof(aInfo), "Loaded %d items (discarded %d items)", ItemsRead - ItemsDiscarded, ItemsDiscarded);
 		GameClient()->Echo(aInfo);
 	}
-
 	return true;
 }
 
-template<typename... T>
-CBgDrawItem *CBgDraw::AddItem(T &&...Aargs)
+CBgDrawItem *CBgDraw::AddItem(std::unique_ptr<CBgDrawItem> pItem)
 {
 	MakeSpaceFor(1);
 	if(g_Config.m_EcBgDrawMaxItems == 0)
 		return nullptr;
-	m_pvItems->emplace_back(std::forward<T>(Aargs)...);
+	m_vpItems.push_back(std::move(pItem));
 	m_Dirty = true;
-	return &m_pvItems->back();
+	return m_vpItems.back().get();
+}
+
+void CBgDraw::ForgetActive(const CBgDrawItem *pItem)
+{
+	for(CBgDrawItem *&pActive : m_apActiveItems)
+		if(pActive == pItem)
+			pActive = nullptr;
 }
 
 void CBgDraw::MakeSpaceFor(int Count)
 {
-	if(g_Config.m_EcBgDrawMaxItems == 0 || Count >= g_Config.m_EcBgDrawMaxItems)
-	{
-		m_pvItems->clear();
+	const int MaxItems = g_Config.m_EcBgDrawMaxItems;
+	const int Excess = (int)m_vpItems.size() + Count - MaxItems;
+	if(Excess <= 0)
 		return;
-	}
-	while((int)m_pvItems->size() + Count > g_Config.m_EcBgDrawMaxItems)
-	{
-		// Prevent floating pointer
-		for(std::optional<CBgDrawItem *> &ActiveItem : m_apActiveItems)
-		{
-			if(!ActiveItem.has_value())
-				continue;
-			if(ActiveItem.value() != &(*m_pvItems->begin()))
-				continue;
-			ActiveItem = std::nullopt;
-		}
-		m_pvItems->pop_front();
-	}
+	const int Remove = std::min(Excess, (int)m_vpItems.size());
+	for(int i = 0; i < Remove; ++i)
+		ForgetActive(m_vpItems[i].get());
+	m_vpItems.erase(m_vpItems.begin(), m_vpItems.begin() + Remove);
+	m_Dirty = true;
+}
+
+float CBgDraw::CurrentWidth() const
+{
+	return (float)g_Config.m_EcBgDrawWidth * GameClient()->m_Camera.m_Zoom;
+}
+
+CBgDrawItemDataPoint CBgDraw::CurrentPoint(vec2 Pos) const
+{
+	return CBgDrawItemDataPoint(Pos, CurrentWidth(), color_cast<ColorRGBA>(ColorHSLA(g_Config.m_EcBgDrawColor)));
 }
 
 void CBgDraw::OnConsoleInit()
@@ -491,98 +489,116 @@ void CBgDraw::OnRender()
 	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 		return;
 
-	Graphics()->TextureClear();
-
-	float Delta = Client()->RenderFrameTime();
+	const float Delta = Client()->RenderFrameTime();
 
 	m_NextAutoSave -= Delta;
-	if(m_NextAutoSave < 0)
+	if(m_NextAutoSave < 0.0f)
 	{
 		if(g_Config.m_EcBgDrawAutoSaveLoad)
 			Save(nullptr, false);
 		m_NextAutoSave = AUTO_SAVE_INTERVAL;
 	}
 
+	bool AnyKilled = false;
 	for(int Dummy = 0; Dummy < NUM_DUMMIES; ++Dummy)
 	{
-		// Handle updating active item
 		const InputMode Input = m_aInputData[Dummy];
-		std::optional<CBgDrawItem *> &ActiveItem = m_apActiveItems[Dummy];
+		CBgDrawItem *&pActive = m_apActiveItems[Dummy];
 		vec2 Pos;
 		if(GameClient()->m_Snap.m_SpecInfo.m_Active && Dummy == g_Config.m_ClDummy)
 			Pos = GameClient()->m_Camera.m_Center;
 		else
 			Pos = (GameClient()->m_Controls.m_aTargetPos[Dummy] - GameClient()->m_Camera.m_Center) * GameClient()->m_Camera.m_Zoom + GameClient()->m_Camera.m_Center;
+
 		if(Input == InputMode::DRAW)
 		{
-			if(ActiveItem.has_value())
-				(*ActiveItem)->MoveTo(Pos);
+			const CBgDrawItemDataPoint Point = CurrentPoint(Pos);
+			if(pActive && pActive->IsFull())
+			{
+				// Continue the stroke in a new item, starting where the full one ended
+				const CBgDrawItemDataPoint Last = pActive->Data().back();
+				pActive->Finish();
+				pActive = AddItem(std::make_unique<CBgDrawItem>(*Graphics(), Last));
+			}
+			if(pActive)
+			{
+				if(pActive->AddPoint(Point))
+					m_Dirty = true;
+			}
 			else
-				ActiveItem = AddItem(*GameClient(), Pos);
-			m_Dirty = true;
+			{
+				pActive = AddItem(std::make_unique<CBgDrawItem>(*Graphics(), Point));
+			}
 		}
-		else if(ActiveItem.has_value())
+		else if(pActive)
 		{
-			(*ActiveItem)->PenUp(Pos);
-			ActiveItem = std::nullopt;
+			pActive->Finish();
+			pActive = nullptr;
 		}
+
 		std::optional<vec2> &LastPos = m_aLastPos[Dummy];
 		if(Input == InputMode::ERASE)
 		{
-			if(LastPos.has_value())
+			const vec2 From = LastPos.value_or(Pos);
+			const float Radius = CurrentWidth() / 2.0f;
+			for(const auto &pItem : m_vpItems)
 			{
-				for(CBgDrawItem &Item : *m_pvItems)
-					if(Item.LineIntersect(*LastPos, Pos))
-						Item.m_Killed = true;
+				if(!pItem->m_Killed && pItem->Intersects(From, Pos, Radius))
+				{
+					pItem->m_Killed = true;
+					AnyKilled = true;
+				}
 			}
-			else
-			{
-				for(CBgDrawItem &Item : *m_pvItems)
-					if(Item.PointIntersect(Pos, 2.0f))
-						Item.m_Killed = true;
-			}
+			LastPos = Pos;
 		}
 		else
 		{
 			LastPos = std::nullopt;
 		}
 	}
-	// Remove extra items
+
+	// Remove extra items if the limit was lowered
 	MakeSpaceFor(0);
-	// Update age of items, delete old items, render items
-	const CScreenRect ScreenRect = Graphics()->GetScreen();
-	for(CBgDrawItem &Item : *m_pvItems)
+
+	const float FadeTime = (float)g_Config.m_EcBgDrawFadeTime;
+	const CScreenRect Screen = Graphics()->GetScreen();
+	Graphics()->TextureClear();
+	for(const auto &pItem : m_vpItems)
 	{
-		// If this item is currently active
-		if(std::any_of(std::begin(m_apActiveItems), std::end(m_apActiveItems), [&](const std::optional<CBgDrawItem *> &ActiveItem) {
-			   return ActiveItem.value_or(nullptr) == &Item;
-		   }))
+		if(pItem->IsActive())
 		{
-			Item.m_SecondsAge = 0.0f;
+			pItem->m_SecondsAge = 0.0f;
 		}
 		else
 		{
-			Item.m_SecondsAge += Delta;
-			if(g_Config.m_EcBgDrawFadeTime > 0 && Item.m_SecondsAge > (float)g_Config.m_EcBgDrawFadeTime)
-				Item.m_Killed = true;
+			pItem->m_SecondsAge += Delta;
+			if(FadeTime > 0.0f && pItem->m_SecondsAge > FadeTime && !pItem->m_Killed)
+			{
+				pItem->m_Killed = true;
+				AnyKilled = true;
+			}
 		}
-		const bool InRangeX = Item.BoundingBox().m_Min.x < ScreenRect.m_BottomRight.x || Item.BoundingBox().m_Max.x > ScreenRect.m_TopLeft.x;
-		const bool InRangeY = Item.BoundingBox().m_Min.y < ScreenRect.m_BottomRight.y || Item.BoundingBox().m_Max.y > ScreenRect.m_TopLeft.y;
-		if(InRangeX && InRangeY)
-			Item.Render();
+		if(!pItem->m_Killed && pItem->InView(Screen))
+			pItem->Render();
 	}
-	// Remove killed items
-	if(m_pvItems->remove_if([&](CBgDrawItem &Item) { return Item.m_Killed; }))
+	Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+
+	if(AnyKilled)
+	{
+		for(const auto &pItem : m_vpItems)
+			if(pItem->m_Killed)
+				ForgetActive(pItem.get());
+		m_vpItems.erase(std::remove_if(m_vpItems.begin(), m_vpItems.end(), [](const std::unique_ptr<CBgDrawItem> &pItem) { return pItem->m_Killed; }), m_vpItems.end());
 		m_Dirty = true;
-	Graphics()->SetColor(ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f));
+	}
 }
 
 void CBgDraw::Reset()
 {
 	m_aInputData.fill(InputMode::NONE);
 	m_aLastPos.fill(std::nullopt);
-	m_apActiveItems.fill(std::nullopt);
-	m_pvItems->clear();
+	m_apActiveItems.fill(nullptr);
+	m_vpItems.clear();
 }
 
 void CBgDraw::OnMapLoad()
@@ -597,11 +613,14 @@ void CBgDraw::OnStateChange(int NewState, int OldState)
 			Save(nullptr, false);
 	}
 	Reset();
+	m_Dirty = false;
 	m_NextAutoSave = AUTO_SAVE_INTERVAL;
-	if(NewState == IClient::STATE_ONLINE || OldState == IClient::STATE_DEMOPLAYBACK)
+	if(NewState == IClient::STATE_ONLINE || NewState == IClient::STATE_DEMOPLAYBACK)
 	{
 		if(g_Config.m_EcBgDrawAutoSaveLoad > 0)
 			Load(nullptr, false);
+		// Freshly loaded items match the file
+		m_Dirty = false;
 	}
 }
 
@@ -610,12 +629,6 @@ void CBgDraw::OnShutdown()
 	Reset();
 }
 
-CBgDraw::CBgDraw() :
-	m_pvItems(new std::list<CBgDrawItem>())
-{
-}
+CBgDraw::CBgDraw() = default;
 
-CBgDraw::~CBgDraw()
-{
-	delete m_pvItems;
-}
+CBgDraw::~CBgDraw() = default;
