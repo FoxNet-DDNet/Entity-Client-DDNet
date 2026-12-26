@@ -196,6 +196,13 @@ void CMapRenderer::Render(const CRenderLayerParams &Params, const FCallbackMapRe
 	}
 }
 
+// EClient
+void CMapRenderer::SetEntitiesQuadLayers(const std::vector<std::string> &vLayerNames)
+{
+	for(auto &pRenderLayer : m_vpRenderLayers)
+		pRenderLayer->SetEntitiesQuadLayers(vLayerNames);
+}
+
 int CMapRenderer::GetLayerType(const CMapItemLayer *pLayer) const
 {
 	if(pLayer->m_Type != LAYERTYPE_TILES)

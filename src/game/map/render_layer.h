@@ -19,6 +19,7 @@ using offset_ptr32 = unsigned int;
 
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 class CMapLayers;
@@ -49,6 +50,7 @@ class CRenderLayerParams
 public:
 	int m_RenderType;
 	int m_EntityOverlayVal;
+	bool m_RenderEntitiesQuads = false; // EClient, quad layers the map wants to be seen in entities
 	vec2 m_Center;
 	float m_Zoom;
 	bool m_RenderText;
@@ -71,6 +73,7 @@ public:
 	virtual bool DoRender(const CRenderLayerParams &Params) = 0;
 	virtual bool IsValid() const { return true; }
 	virtual bool IsGroup() const { return false; }
+	virtual void SetEntitiesQuadLayers(const std::vector<std::string> &vLayerNames) {} // EClient
 	virtual void Unload() = 0;
 
 	bool IsVisibleInClipRegion(const std::optional<CClipRegion> &ClipRegion) const;
@@ -238,6 +241,7 @@ public:
 	bool IsValid() const override { return m_pLayerQuads->m_NumQuads > 0 && m_pQuads; }
 	void Render(const CRenderLayerParams &Params) override;
 	bool DoRender(const CRenderLayerParams &Params) override;
+	void SetEntitiesQuadLayers(const std::vector<std::string> &vLayerNames) override; // EClient
 	void Unload() override;
 
 protected:
@@ -281,6 +285,7 @@ protected:
 	const CQuad *m_pQuads = nullptr;
 
 private:
+	bool m_ShowInEntities = false; // EClient
 	IGraphics::CTextureHandle m_TextureHandle;
 };
 

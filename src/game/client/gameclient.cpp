@@ -243,6 +243,7 @@ void CGameClient::OnConsoleInit()
 	Console()->Register("tune", "s[tuning] ?f[value]", CFGFLAG_GAME, ConTuneParam, this, "Tune variable to value");
 	Console()->Register("tune_zone", "i[zone] s[tuning] f[value]", CFGFLAG_GAME, ConTuneZone, this, "Tune in zone a variable to value");
 	Console()->Register("mapbug", "s[mapbug]", CFGFLAG_GAME, ConMapbug, this, "Enable map compatibility mode using the specified bug (example: grenade-doubleexplosion@ddnet.tw)");
+	Console()->Register("entities_quad_layer", "r[layer]", CFGFLAG_GAME, ConEntitiesQuadLayer, this, "Show the quad layers with this name in entities"); // EClient
 
 	for(auto &pComponent : m_vpAll)
 		pComponent->OnInterfacesInit(this);
@@ -5134,6 +5135,7 @@ void CGameClient::LoadMapSettings()
 	m_vMapSwitchOpen.clear();
 	m_MapSoloServer = false;
 	// FoxNet>
+	m_vEntitiesQuadLayers.clear(); // EClient
 
 	// Reset Tunezones
 	for(int TuneZone = 0; TuneZone < TuneZone::NUM; TuneZone++)
@@ -5192,6 +5194,17 @@ void CGameClient::LoadMapSettings()
 		Map()->UnloadData(pItem->m_Settings);
 		break;
 	}
+
+	// EClient
+	m_MapLayersBackground.SetEntitiesQuadLayers(m_vEntitiesQuadLayers);
+	m_MapLayersForeground.SetEntitiesQuadLayers(m_vEntitiesQuadLayers);
+}
+
+// EClient
+void CGameClient::ConEntitiesQuadLayer(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameClient *pSelf = static_cast<CGameClient *>(pUserData);
+	pSelf->m_vEntitiesQuadLayers.emplace_back(pResult->GetString(0));
 }
 
 void CGameClient::ConTuneParam(IConsole::IResult *pResult, void *pUserData)

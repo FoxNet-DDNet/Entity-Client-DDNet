@@ -11,11 +11,14 @@
 #include <engine/shared/config.h>
 #include <engine/storage.h>
 
+#include <game/gamecore.h>
 #include <game/localization.h>
 #include <game/mapitems.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <iterator>
 
 /************************
  * Render Buffer Helper *
@@ -1441,11 +1444,28 @@ void CRenderLayerQuads::CalculateClipping(CQuadCluster &QuadCluster)
 	}
 }
 
+// EClient
+void CRenderLayerQuads::SetEntitiesQuadLayers(const std::vector<std::string> &vLayerNames)
+{
+	m_ShowInEntities = false;
+	// Older quad layers have no name
+	if(m_pLayerQuads->m_Version < 2)
+		return;
+
+	char aLayerName[sizeof(m_pLayerQuads->m_aName)];
+	IntsToStr(m_pLayerQuads->m_aName, std::size(m_pLayerQuads->m_aName), aLayerName, std::size(aLayerName));
+	m_ShowInEntities = std::any_of(vLayerNames.begin(), vLayerNames.end(), [&](const std::string &Name) {
+		return str_comp_nocase(Name.c_str(), aLayerName) == 0;
+	});
+}
+
 void CRenderLayerQuads::Render(const CRenderLayerParams &Params)
 {
 	UseTexture(GetTexture());
 
 	bool Force = Params.m_RenderType == ERenderType::RENDERTYPE_BACKGROUND_FORCE || Params.m_RenderType == ERenderType::RENDERTYPE_FULL_DESIGN;
+	// EClient: quads the map wants to be seen in entities don't fade out with the design
+	Force |= m_ShowInEntities && Params.m_RenderEntitiesQuads;
 	float Alpha = Force ? 1.f : (100 - Params.m_EntityOverlayVal) / 100.0f;
 	if(!Graphics()->IsQuadBufferingEnabled() || !m_TileAndQuadBuffering)
 	{
@@ -1467,7 +1487,8 @@ void CRenderLayerQuads::Render(const CRenderLayerParams &Params)
 bool CRenderLayerQuads::DoRender(const CRenderLayerParams &Params)
 {
 	// skip rendering anything but entities if we only want to render entities
-	if(Params.m_EntityOverlayVal == 100 && Params.m_RenderType != ERenderType::RENDERTYPE_BACKGROUND_FORCE)
+	const bool ShowInEntities = m_ShowInEntities && Params.m_RenderEntitiesQuads; // EClient
+	if(Params.m_EntityOverlayVal == 100 && !ShowInEntities && Params.m_RenderType != ERenderType::RENDERTYPE_BACKGROUND_FORCE)
 		return false;
 
 	// skip rendering if detail layers if not wanted

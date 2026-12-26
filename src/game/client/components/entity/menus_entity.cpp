@@ -3596,9 +3596,9 @@ void CMenus::RenderSettingsEClient(CUIRect MainView)
 	vModules.push_back({
 		ESettingsModuleColumn::RIGHT,
 		FILTER_MISC | FILTER_VISUAL | FILTER_HUD,
-		{"entities"},
+		{"entities", "quads"},
 		[](bool HasSearch) {
-			return 175.0f;
+			return 175.0f + LineSize;
 		},
 		[&](CUIRect ModuleRect, bool HasSearch) {
 			ModuleRect.Draw(BackgroundColor, IGraphics::CORNER_ALL, CornerRoundness);
@@ -3685,6 +3685,10 @@ void CMenus::RenderSettingsEClient(CUIRect MainView)
 						g_Config.m_ClShowMovingTilesEntities = Value;
 					}
 				}
+
+				ModuleRect.HSplitTop(LineSize, &Button, nullptr);
+				DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_EcEntitiesMapQuads, EcLocalize("Show important map quads in entities"), &g_Config.m_EcEntitiesMapQuads, &ModuleRect, LineSize);
+				Ui()->DoToolTip(&g_Config.m_EcEntitiesMapQuads, &Button, EcLocalize("Maps choose these quads with the server setting entities_quad_layer"));
 
 				ModuleRect.HSplitTop(5.0f, &Button, &ModuleRect);
 				ModuleRect.HSplitTop(LineSize, &Button, &ModuleRect);

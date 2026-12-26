@@ -2,8 +2,11 @@
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #include "maplayers.h"
 
+#include <base/str.h>
+
 #include <engine/map.h>
 
+#include <game/client/components/background.h>
 #include <game/client/gameclient.h>
 #include <game/localization.h>
 
@@ -69,6 +72,9 @@ void CMapLayers::RenderLayers(const FCallbackMapRendererGroup &CallbackGroup)
 
 	// dynamic parameters for ingame rendering
 	m_Params.m_EntityOverlayVal = m_Type == RENDERTYPE_FULL_DESIGN ? 0 : g_Config.m_ClOverlayEntities;
+	// EClient: the current map as entities background already contains the quads of the background
+	const bool QuadsInBackground = m_Type == RENDERTYPE_BACKGROUND && g_Config.m_ClOverlayEntities == 100 && str_comp(g_Config.m_ClBackgroundEntities, CURRENT_MAP) == 0;
+	m_Params.m_RenderEntitiesQuads = g_Config.m_EcEntitiesMapQuads && !QuadsInBackground;
 	m_Params.m_Center = GetCurCamera()->m_Center;
 	m_Params.m_Zoom = GetCurCamera()->m_Zoom;
 	m_Params.m_RenderText = g_Config.m_ClTextEntities;

@@ -441,6 +441,9 @@ MACRO_CONFIG_INT(EcEntitiesThemeWinterSnowfall, ec_entities_theme_winter_snowfal
 MACRO_CONFIG_INT(EcEntitiesThemeWinterSnowfallAutoGroup, ec_entities_theme_winter_snowfall_auto_group, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Sort the falling snow into the entities background map by parallax, instead of using ec_entities_theme_winter_snowfall_group")
 MACRO_CONFIG_INT(EcEntitiesThemeWinterSnowfallGroup, ec_entities_theme_winter_snowfall_group, -1, -1, 1000, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Draw the falling snow behind this group of the entities background map and all groups after it (-1 = in front of all groups)")
 
+// Quads in entities
+MACRO_CONFIG_INT(EcEntitiesMapQuads, ec_entities_map_quads, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show the quads in entities that the map marks as important with the map setting entities_quad_layer")
+
 // Moving Tiles
 MACRO_CONFIG_INT(ClShowMovingTilesEntities, ec_show_moving_tiles_entities, 1, 0, 3, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show server-side moving tiles in entities | 1 = map design | 2 = use entities color | 3 = map design with entities color")
 MACRO_CONFIG_INT(ClPredictMovingTiles, ec_predict_moving_tiles, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Predict the moving tiles that have a predictable outcome on FoxNet servers (freeze, unfreeze and stoppers)")

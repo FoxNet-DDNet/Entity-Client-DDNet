@@ -390,6 +390,7 @@ private:
 	static void ConTuneParam(IConsole::IResult *pResult, void *pUserData);
 	static void ConTuneZone(IConsole::IResult *pResult, void *pUserData);
 	static void ConMapbug(IConsole::IResult *pResult, void *pUserData);
+	static void ConEntitiesQuadLayer(IConsole::IResult *pResult, void *pUserData); // EClient
 
 	static void ConchainMenuMap(IConsole::IResult *pResult, void *pUserData, IConsole::FCommandCallback pfnCallback, void *pCallbackUserData);
 
@@ -1157,6 +1158,7 @@ private:
 
 	void LoadMapSettings();
 	CMapBugs m_MapBugs;
+	std::vector<std::string> m_vEntitiesQuadLayers; // EClient, quad layers the map wants to be seen in entities
 	// <FoxNet
 	// What the map turns on for FoxNet, the server reads the same settings
 	bool m_MapMovingTiles = false;

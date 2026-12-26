@@ -7,6 +7,9 @@
 #include <game/client/components/envelope_state.h>
 #include <game/map/map_renderer.h>
 
+#include <string>
+#include <vector>
+
 class CCamera;
 class CLayers;
 class CMapImages;
@@ -35,6 +38,7 @@ public:
 	virtual CCamera *GetCurCamera();
 
 	CEnvelopeState &EnvEvaluator() { return m_EnvEvaluator; }
+	void SetEntitiesQuadLayers(const std::vector<std::string> &vLayerNames) { m_MapRenderer.SetEntitiesQuadLayers(vLayerNames); } // EClient
 	int NumRenderedGroups() const { return m_MapRenderer.NumGroups(); }
 
 protected:

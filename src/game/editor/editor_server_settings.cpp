@@ -1086,6 +1086,7 @@ void CMapSettingsBackend::LoadAllMapSettings()
 	LoadCommand("tune_zone_leave", "i[zone] r[message]", "Which message to display on zone leave; use 0 for normal area");
 	LoadCommand("mapbug", "s[mapbug]", "Enable map compatibility mode using the specified bug (example: grenade-doubleexplosion@ddnet.tw)");
 	LoadCommand("switch_open", "i[switch]", "Whether a switch is deactivated by default (otherwise activated)");
+	LoadCommand("entities_quad_layer", "r[layer]", "Show the quad layers with this name in entities (Entity Client only)"); // EClient
 }
 
 void CMapSettingsBackend::LoadCommand(const char *pName, const char *pArgs, const char *pHelp)
@@ -1173,6 +1174,7 @@ void CMapSettingsBackend::LoadConstraints()
 	Command("tune_zone_leave", 2).Unique(0);
 	Command("switch_open", 1).Unique(0);
 	Command("mapbug", 1).Unique(0);
+	Command("entities_quad_layer", 1).Unique(0); // EClient
 }
 
 void CMapSettingsBackend::PossibleConfigVariableCallback(const SConfigVariable *pVariable, void *pUserData)
