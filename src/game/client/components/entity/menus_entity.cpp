@@ -3525,13 +3525,10 @@ void CMenus::RenderSettingsEClient(CUIRect MainView)
 		FILTER_VISUAL | FILTER_NEW,
 		{"snow", "winter", "christmas"},
 		[this](bool HasSearch) {
-			float Height = HeaderHeight + MarginSmall + LineSize + Margin;
-			if(g_Config.m_EcEntitiesTheme || HasSearch)
-			{
-				Height += MarginSmall + LineSize * 4.0f;
-				if(GameClient()->m_Background.NumGroups() > 0)
-					Height += LineSize + (!g_Config.m_EcEntitiesThemeWinterSnowfallAutoGroup || HasSearch ? LineSize * 2.0f : 0.0f);
-			}
+			float Height = HeaderHeight + MarginSmall * 2.0f + LineSize * 5.0f + Margin;
+			
+			if(GameClient()->m_Background.NumGroups() > 0)
+				Height += LineSize + (!g_Config.m_EcEntitiesThemeWinterSnowfallAutoGroup || HasSearch ? LineSize * 2.0f : 0.0f);
 			return Height;
 		},
 		[&](CUIRect ModuleRect, bool HasSearch) {
