@@ -183,7 +183,7 @@ void CChat::UnregisterCommand(const char *pName, bool UpdateCache)
 
 void CChat::UpdateCommandCache()
 {
-	GameClient()->m_Bindchat.CacheChatCommands();
+	GameClient()->m_Bindchat.InvalidateChatCommands();
 }
 
 void CChat::RebuildChat()
@@ -239,8 +239,7 @@ void CChat::Reset()
 	m_LinesRendered = 0;
 	DisableMode();
 	m_vServerCommands.clear();
-	GameClient()->m_Bindchat.CacheChatCommands();
-	GameClient()->m_Bindchat.SortChatBinds();
+	UpdateCommandCache();
 
 	// Reset selection state
 	m_Selecting = false;
@@ -580,7 +579,6 @@ bool CChat::OnInput(const IInput::CEvent &Event)
 		if(m_ServerCommandsNeedSorting)
 		{
 			std::sort(m_vServerCommands.begin(), m_vServerCommands.end());
-			GameClient()->m_Bindchat.SortChatBinds(); // EClient
 			m_ServerCommandsNeedSorting = false;
 		}
 
@@ -945,6 +943,7 @@ void CChat::OnMessage(int MsgType, void *pRawMsg)
 		if(!m_ServerSupportsCommandInfo)
 		{
 			m_vServerCommands.clear();
+			UpdateCommandCache(); // EClient
 			m_ServerSupportsCommandInfo = true;
 		}
 		RegisterCommand(pMsg->m_pName, pMsg->m_pArgsFormat, pMsg->m_pHelpText);
@@ -1990,7 +1989,7 @@ void CChat::OnRender()
 		m_Input.SetScrollOffset(ScrollOffset);
 		m_Input.SetScrollOffsetChange(ScrollOffsetChange);
 
-		const std::vector<CCommand> &vChatCommands = GameClient()->m_Bindchat.m_vChatCommands;
+		const std::vector<CCommand> &vChatCommands = GameClient()->m_Bindchat.ChatCommands();
 		const float HintStartX = InputCursor.m_X; // EClient
 
 		// Autocompletion hint

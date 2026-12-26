@@ -30,6 +30,11 @@ class CBindChat : public CComponent
 
 	void ExecuteBind(int Bind, const char *pArgs);
 
+	std::vector<CChat::CCommand> m_vChatCommands;
+	bool m_ChatCommandsOutdated = true;
+
+	void CacheChatCommands();
+
 public:
 	class CBind
 	{
@@ -44,8 +49,6 @@ public:
 	};
 
 	std::vector<CBind> m_vBinds;
-
-	std::vector<CChat::CCommand> m_vChatCommands;
 
 	CBindChat();
 	int Sizeof() const override { return sizeof(*this); }
@@ -69,9 +72,10 @@ public:
 	bool ChatDoBinds(const char *pText);
 	bool ChatDoAutocomplete(bool ShiftPressed);
 
-	void CacheChatCommands();
-	void SortChatBinds();
-	bool ValidPrefix(char Prefix) const;
+	// Servers send their commands one by one, so the list is only rebuilt once it is used.
+	void InvalidateChatCommands() { m_ChatCommandsOutdated = true; }
+	const std::vector<CChat::CCommand> &ChatCommands();
+	bool ValidPrefix(char Prefix);
 };
 
 #endif // GAME_CLIENT_COMPONENTS_TCLIENT_BINDCHAT_H

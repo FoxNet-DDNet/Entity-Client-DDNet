@@ -17,6 +17,7 @@ public:
 	~CScripting() override;
 	void ExecScript(const char *pFilename, const char *pArgs);
 	void OnConsoleInit() override;
+	void OnInit() override; // EClient
 	int Sizeof() const override { return sizeof(*this); }
 };
 

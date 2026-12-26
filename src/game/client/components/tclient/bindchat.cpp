@@ -90,8 +90,7 @@ void CBindChat::AddBind(const char *pName, const char *pCommand)
 	str_copy(Bind.m_aName, pName);
 	str_copy(Bind.m_aCommand, pCommand);
 	m_vBinds.push_back(Bind);
-	CacheChatCommands();
-	SortChatBinds();
+	InvalidateChatCommands();
 }
 
 void CBindChat::AddBindDefault(const char *pName, const char *pCommand)
@@ -104,8 +103,7 @@ void CBindChat::AddBindDefault(const char *pName, const char *pCommand)
 	str_copy(Bind.m_aName, pName);
 	str_copy(Bind.m_aCommand, pCommand);
 	m_vBinds.push_back(Bind);
-	CacheChatCommands();
-	SortChatBinds();
+	InvalidateChatCommands();
 }
 
 void CBindChat::RemoveBindCommand(const char *pCommand)
@@ -117,8 +115,7 @@ void CBindChat::RemoveBindCommand(const char *pCommand)
 		if(str_comp(It->m_aCommand, pCommand) == 0)
 		{
 			m_vBinds.erase(It);
-			CacheChatCommands();
-			SortChatBinds();
+			InvalidateChatCommands();
 			return;
 		}
 	}
@@ -133,11 +130,10 @@ void CBindChat::RemoveBind(const char *pName)
 		if(str_comp(It->m_aName, pName) == 0)
 		{
 			m_vBinds.erase(It);
+			InvalidateChatCommands();
 			return;
 		}
 	}
-	CacheChatCommands();
-	SortChatBinds();
 }
 
 void CBindChat::RemoveBind(int Index)
@@ -146,15 +142,13 @@ void CBindChat::RemoveBind(int Index)
 		return;
 	auto It = m_vBinds.begin() + Index;
 	m_vBinds.erase(It);
-	CacheChatCommands();
-	SortChatBinds();
+	InvalidateChatCommands();
 }
 
 void CBindChat::RemoveAllBinds()
 {
 	m_vBinds.clear();
-	CacheChatCommands();
-	SortChatBinds();
+	InvalidateChatCommands();
 }
 
 int CBindChat::GetBindNoDefault(const char *pCommand)
@@ -265,8 +259,7 @@ void CBindChat::OnConsoleInit()
 
 void CBindChat::OnInit()
 {
-	CacheChatCommands();
-	SortChatBinds();
+	InvalidateChatCommands();
 }
 
 void CBindChat::ExecuteBind(int Bind, const char *pArgs)
@@ -337,7 +330,8 @@ bool CBindChat::ChatDoAutocomplete(bool ShiftPressed)
 	if(!ValidPrefix(Chat.m_aCompletionBuffer[0]))
 		return false;
 
-	const size_t NumCommands = m_vChatCommands.size();
+	const std::vector<CChat::CCommand> &vChatCommands = ChatCommands();
+	const size_t NumCommands = vChatCommands.size();
 
 	if(NumCommands == 0)
 		return false;
@@ -371,7 +365,7 @@ bool CBindChat::ChatDoAutocomplete(bool ShiftPressed)
 			Index = (Chat.m_CompletionChosen + i) % NumCommands;
 		}
 
-		auto &Command = m_vChatCommands[Index];
+		const auto &Command = vChatCommands[Index];
 
 		if(str_startswith_nocase(Command.m_aName, pCommandStart))
 		{
@@ -455,16 +449,23 @@ void CBindChat::CacheChatCommands()
 		if(!Found)
 			m_vChatCommands.push_back(Command);
 	}
-}
 
-void CBindChat::SortChatBinds()
-{
 	std::sort(m_vChatCommands.begin(), m_vChatCommands.end());
 }
 
-bool CBindChat::ValidPrefix(char Prefix) const
+const std::vector<CChat::CCommand> &CBindChat::ChatCommands()
 {
-	return std::ranges::any_of(m_vChatCommands, [Prefix](const auto &Command) {
+	if(m_ChatCommandsOutdated)
+	{
+		CacheChatCommands();
+		m_ChatCommandsOutdated = false;
+	}
+	return m_vChatCommands;
+}
+
+bool CBindChat::ValidPrefix(char Prefix)
+{
+	return std::ranges::any_of(ChatCommands(), [Prefix](const auto &Command) {
 		return Command.m_Prefix != '\0' && Prefix == Command.m_Prefix;
 	});
 }

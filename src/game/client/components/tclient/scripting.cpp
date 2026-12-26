@@ -445,6 +445,14 @@ void CScripting::ExecScript(const char *pFilename, const char *pArgs)
 	m_pRunner->Run(pFilename, pArgs);
 }
 
+// <EClient: building the script engine takes about 5ms, do it here instead of on the first script run
+void CScripting::OnInit()
+{
+	if(!m_pRunner)
+		m_pRunner = new CScriptRunner(GameClient());
+}
+// EClient>
+
 void CScripting::OnConsoleInit()
 {
 	Console()->Register(SCRIPTING_IMPL, "s[file] ?r[args]", CFGFLAG_CLIENT, ConExecScript, this, "Execute a " SCRIPTING_IMPL " script");
