@@ -136,12 +136,7 @@ private:
 		END,
 	};
 
-	class CSnowQuad
-	{
-	public:
-		IGraphics::CFreeformItem m_Item;
-		ColorRGBA m_aColors[4]; // top left, top right, bottom left, bottom right
-	};
+	using CSnowQuad = IGraphics::CColoredFreeformItem;
 
 	static constexpr int NUM_SNOWFALL_LAYERS = 3;
 	class CSnowfallLayer
@@ -173,6 +168,7 @@ private:
 
 	void LoadTileFlags();
 	uint8_t TileFlags(int x, int y) const;
+	bool AnyEdge(int StartX, int StartY, int EndX, int EndY) const;
 	bool IsSolid(int x, int y) const { return (TileFlags(x, y) & TILEFLAG_THEME_SOLID) != 0; }
 	bool IsCoverable(int x, int y) const { return (TileFlags(x, y) & TILEFLAG_THEME_COVERABLE) != 0; }
 	bool IsEdge(int x, int y) const { return (TileFlags(x, y) & TILEFLAG_THEME_EDGE) != 0; }

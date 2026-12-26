@@ -1620,6 +1620,36 @@ int CGraphics_Threaded::QuadContainerAddQuads(int ContainerIndex, const CFreefor
 	return RetOff;
 }
 
+// EClient
+int CGraphics_Threaded::QuadContainerAddQuads(int ContainerIndex, const CColoredFreeformItem *pArray, int Num)
+{
+	SQuadContainer &Container = m_vQuadContainers[ContainerIndex];
+
+	if((int)Container.m_vQuads.size() > Num + CCommandBuffer::CCommandBuffer::MAX_VERTICES)
+		return -1;
+
+	const int RetOff = (int)Container.m_vQuads.size();
+
+	// All at once, growing for every single quad is what takes the longest when there are many
+	Container.m_vQuads.resize(RetOff + Num);
+	for(int i = 0; i < Num; ++i)
+	{
+		const CFreeformItem &Item = pArray[i].m_Item;
+		const ColorRGBA *pColors = pArray[i].m_aColors;
+		SQuadContainer::SQuad &Quad = Container.m_vQuads[RetOff + i];
+		// The last two points are the other way around than the vertices, which go around the quad
+		Quad.m_aVertices[0] = {{Item.m_X0, Item.m_Y0}, m_aTexture[0], NormalizeColor(pColors[0])};
+		Quad.m_aVertices[1] = {{Item.m_X1, Item.m_Y1}, m_aTexture[1], NormalizeColor(pColors[1])};
+		Quad.m_aVertices[2] = {{Item.m_X3, Item.m_Y3}, m_aTexture[3], NormalizeColor(pColors[3])};
+		Quad.m_aVertices[3] = {{Item.m_X2, Item.m_Y2}, m_aTexture[2], NormalizeColor(pColors[2])};
+	}
+
+	if(Container.m_AutomaticUpload)
+		QuadContainerUpload(ContainerIndex);
+
+	return RetOff;
+}
+
 void CGraphics_Threaded::QuadContainerReset(int ContainerIndex)
 {
 	if(ContainerIndex == -1)

@@ -468,6 +468,13 @@ public:
 			m_X0(Point1.x), m_Y0(Point1.y), m_X1(Point2.x), m_Y1(Point2.y), m_X2(Point3.x), m_Y2(Point3.y), m_X3(Point4.x), m_Y3(Point4.y) {}
 	};
 
+	// EClient, a quad with its own color at every corner
+	struct CColoredFreeformItem
+	{
+		CFreeformItem m_Item;
+		ColorRGBA m_aColors[4]; // in the order of the points
+	};
+
 	struct CQuadItem
 	{
 		float m_X, m_Y, m_Width, m_Height;
@@ -487,6 +494,7 @@ public:
 	virtual void QuadContainerUpload(int ContainerIndex) = 0;
 	virtual int QuadContainerAddQuads(int ContainerIndex, const CQuadItem *pArray, int Num) = 0;
 	virtual int QuadContainerAddQuads(int ContainerIndex, const CFreeformItem *pArray, int Num) = 0;
+	virtual int QuadContainerAddQuads(int ContainerIndex, const CColoredFreeformItem *pArray, int Num) = 0; // EClient
 	virtual void QuadContainerReset(int ContainerIndex) = 0;
 	virtual void DeleteQuadContainer(int &ContainerIndex) = 0;
 	virtual void RenderQuadContainer(int ContainerIndex, int QuadDrawNum) = 0;

@@ -177,22 +177,40 @@ void CEntitiesTheme::LoadTileFlags()
 	}
 
 	// Most solid tiles are surrounded by others, finding that out once makes it quick to skip them
+	std::vector<uint8_t> vColumns(m_MapWidth); // the flags of the tile and the ones above and below it
 	for(int y = 0; y < m_MapHeight; y++)
 	{
+		uint8_t *pRow = &m_vTileFlags[(size_t)y * m_MapWidth];
+		const uint8_t *pAbove = y > 0 ? pRow - m_MapWidth : pRow;
+		const uint8_t *pBelow = y < m_MapHeight - 1 ? pRow + m_MapWidth : pRow;
+		for(int x = 0; x < m_MapWidth; x++)
+			vColumns[x] = pAbove[x] | pRow[x] | pBelow[x];
 		for(int x = 0; x < m_MapWidth; x++)
 		{
-			if(!IsCoverable(x, y))
-				continue;
-			bool AnyOpen = false;
-			for(int OffsetY = -1; OffsetY <= 1 && !AnyOpen; OffsetY++)
-			{
-				for(int OffsetX = -1; OffsetX <= 1 && !AnyOpen; OffsetX++)
-					AnyOpen = IsOpen(x + OffsetX, y + OffsetY);
-			}
-			if(AnyOpen)
-				m_vTileFlags[(size_t)y * m_MapWidth + x] |= TILEFLAG_THEME_EDGE;
+			const uint8_t Around = vColumns[std::max(x - 1, 0)] | vColumns[x] | vColumns[std::min(x + 1, m_MapWidth - 1)];
+			if((pRow[x] & TILEFLAG_THEME_COVERABLE) != 0 && (Around & TILEFLAG_THEME_OPEN) != 0)
+				pRow[x] |= TILEFLAG_THEME_EDGE;
 		}
 	}
+}
+
+bool CEntitiesTheme::AnyEdge(int StartX, int StartY, int EndX, int EndY) const
+{
+	// Outside of the map the tiles at its border are repeated
+	const int FirstX = std::clamp(StartX, 0, m_MapWidth - 1);
+	const int LastX = std::clamp(EndX - 1, 0, m_MapWidth - 1);
+	const int FirstY = std::clamp(StartY, 0, m_MapHeight - 1);
+	const int LastY = std::clamp(EndY - 1, 0, m_MapHeight - 1);
+	for(int y = FirstY; y <= LastY; y++)
+	{
+		const uint8_t *pRow = &m_vTileFlags[(size_t)y * m_MapWidth];
+		uint8_t Flags = 0;
+		for(int x = FirstX; x <= LastX; x++)
+			Flags |= pRow[x];
+		if((Flags & TILEFLAG_THEME_EDGE) != 0)
+			return true;
+	}
+	return false;
 }
 
 uint8_t CEntitiesTheme::TileFlags(int x, int y) const
@@ -466,6 +484,12 @@ void CEntitiesTheme::StartChunkBuild(CChunk &Chunk, int Detail, int ChunkX, int 
 	m_Build.m_StartY = ChunkY * ChunkSize - BorderRenderDistance;
 	m_Build.m_EndX = std::min(m_Build.m_StartX + ChunkSize, m_MapWidth + BorderRenderDistance);
 	m_Build.m_EndY = std::min(m_Build.m_StartY + ChunkSize, m_MapHeight + BorderRenderDistance);
+	// Large parts of most maps have no snow at all, there is no need to go through their tiles one by one
+	if(!AnyEdge(m_Build.m_StartX, m_Build.m_StartY, m_Build.m_EndX, m_Build.m_EndY))
+	{
+		m_Build.m_EndX = m_Build.m_StartX;
+		m_Build.m_EndY = m_Build.m_StartY;
+	}
 }
 
 // Adds a row or column of tiles, or uploads a part of the quads once all of them are there
@@ -573,18 +597,7 @@ void CEntitiesTheme::AddFarColumn(int x, int StartY, int EndY)
 int CEntitiesTheme::CreateContainer(const CSnowQuad *pQuads, size_t NumQuads)
 {
 	const int Container = Graphics()->CreateQuadContainer(false);
-	// The colors of a quad's corners can only be set while drawing quads
-	Graphics()->TextureClear();
-	Graphics()->QuadsBegin();
-	for(size_t i = 0; i < NumQuads; i++)
-	{
-		// Quad containers take the bottom colors of freeform quads the other way around than SetColor4 sets them
-		const CSnowQuad &Quad = pQuads[i];
-		Graphics()->SetColor4(Quad.m_aColors[0], Quad.m_aColors[1], Quad.m_aColors[3], Quad.m_aColors[2]);
-		Graphics()->QuadContainerAddQuads(Container, &Quad.m_Item, 1);
-	}
-	Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
-	Graphics()->QuadsEnd();
+	Graphics()->QuadContainerAddQuads(Container, pQuads, NumQuads);
 	Graphics()->QuadContainerUpload(Container);
 	return Container;
 }
