@@ -8,6 +8,7 @@
 #include <game/map/render_layer.h>
 
 typedef std::function<void(int GroupId, int NumGroups, int LayerId, int NumLayers)> FCallbackMapRendererInit;
+typedef std::function<void(int GroupId)> FCallbackMapRendererGroup;
 
 class CMapRenderer : public CRenderComponent
 {
@@ -16,7 +17,10 @@ public:
 
 	void Clear();
 	void Load(ERenderType Type, CLayers *pLayers, IMapImages *pMapImages, const IEnvelopeEval *pEnvelopeEval, std::optional<FCallbackMapRendererInit> CallbackMapRendererInitOptional, bool TileAndQuadBuffering);
-	void Render(const CRenderLayerParams &Params);
+	// The callback is called before each group. It can draw something itself, but has to leave clipping disabled
+	void Render(const CRenderLayerParams &Params, const FCallbackMapRendererGroup &CallbackGroup = nullptr);
+	// Number of groups up to the last one that is rendered
+	int NumGroups() const { return m_vpRenderLayers.empty() ? 0 : m_vpRenderLayers.back()->GetGroup() + 1; }
 
 private:
 	int GetLayerType(const CMapItemLayer *pLayer) const;

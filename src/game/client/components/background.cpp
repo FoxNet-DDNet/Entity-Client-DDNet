@@ -91,6 +91,11 @@ void CBackground::OnMapLoad()
 	}
 }
 
+const CMapItemGroup *CBackground::GetGroup(int GroupId) const
+{
+	return m_pLayers->GetGroup(GroupId);
+}
+
 void CBackground::OnRender()
 {
 	if(!m_Loaded)
@@ -101,6 +106,15 @@ void CBackground::OnRender()
 
 	if(g_Config.m_ClOverlayEntities != 100)
 		return;
+
+	// EClient: snow can fall between the groups of the background
+	if(GameClient()->m_EntitiesTheme.PrepareSnowfallInBackground())
+	{
+		RenderLayers([this](int GroupId) {
+			GameClient()->m_EntitiesTheme.OnRenderBackgroundGroup(GroupId);
+		});
+		return;
+	}
 
 	CMapLayers::OnRender();
 }

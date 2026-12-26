@@ -2791,6 +2791,8 @@ if(CLIENT)
     components/entity/chat_bubbles.cpp
     components/entity/chat_bubbles.h
     components/entity/commands.cpp
+    components/entity/entities_theme.cpp
+    components/entity/entities_theme.h
     components/entity/entity.cpp
     components/entity/entity.h 
     components/entity/finish_prediction.cpp

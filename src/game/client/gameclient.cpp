@@ -142,6 +142,8 @@ void CGameClient::OnConsoleInit()
 					      &m_Censor,
 					      &m_Background, // render instead of m_MapLayersBackground when g_Config.m_ClOverlayEntities == 100
 					      &m_MapLayersBackground, // first to render
+					      &m_EntitiesTheme, // EClient, doesn't render anything itself
+					      &m_EntitiesTheme.m_RenderBehindTees, // EClient
 					      &m_BgDraw, // TClient
 					      &m_Particles.m_RenderTrail,
 					      &m_Particles.m_RenderTrailExtra,
@@ -154,6 +156,7 @@ void CGameClient::OnConsoleInit()
 					      &m_PhysicBalls, // EClient
 					      &m_MovingTilesBackground, // EClient
 					      &m_MapLayersForeground,
+					      &m_EntitiesTheme.m_RenderTileCover, // EClient
 					      &m_MovingTilesForeground, // EClient
 					      &m_Outlines, // TClient
 					      &m_Mumble, // TClient

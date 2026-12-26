@@ -3519,6 +3519,57 @@ void CMenus::RenderSettingsEClient(CUIRect MainView)
 	});
 #endif
 
+	/* Entities Theme */
+	vModules.push_back({
+		ESettingsModuleColumn::RIGHT,
+		FILTER_VISUAL | FILTER_NEW,
+		{"snow", "winter", "christmas"},
+		[this](bool HasSearch) {
+			float Height = HeaderHeight + MarginSmall + LineSize + Margin;
+			if(g_Config.m_EcEntitiesTheme || HasSearch)
+			{
+				Height += MarginSmall + LineSize * 4.0f;
+				if(GameClient()->m_Background.NumGroups() > 0)
+					Height += LineSize + (!g_Config.m_EcEntitiesThemeWinterSnowfallAutoGroup || HasSearch ? LineSize * 2.0f : 0.0f);
+			}
+			return Height;
+		},
+		[&](CUIRect ModuleRect, bool HasSearch) {
+			ModuleRect.Draw(BackgroundColor, IGraphics::CORNER_ALL, CornerRoundness);
+			ModuleRect.VMargin(Margin, &ModuleRect);
+
+			ModuleRect.HSplitTop(HeaderHeight, &Button, &ModuleRect);
+			const CLabelResult Res = Ui()->DoLabelSearch(&Button, EcLocalize("Winter Theme"), HeaderSize, HeaderAlignment);
+			RenderNEWLabel(Res.m_TextPos.x + Res.m_TextWidth + MarginExtraSmall, Res.m_TextPos.y + MarginExtraSmall, 0.6f);
+			ModuleRect.HSplitTop(MarginSmall, nullptr, &ModuleRect);
+
+			DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_EcEntitiesTheme, EcLocalize("Enable theme"), &g_Config.m_EcEntitiesTheme, &ModuleRect, LineSize);
+
+			DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_EcEntitiesThemeWinterSnowAboveTees, EcLocalize("Snow in front of tees"), &g_Config.m_EcEntitiesThemeWinterSnowAboveTees, &ModuleRect, LineSize);
+			ModuleRect.HSplitTop(MarginSmall, nullptr, &ModuleRect);
+			ModuleRect.HSplitTop(LineSize, &Button, &ModuleRect);
+			Ui()->DoScrollbarOption(&g_Config.m_EcEntitiesThemeWinterSnowDepth, &g_Config.m_EcEntitiesThemeWinterSnowDepth, &Button, EcLocalize("Snow depth"), 0, 16);
+			ModuleRect.HSplitTop(LineSize, &Button, &ModuleRect);
+			Ui()->DoScrollbarOption(&g_Config.m_EcEntitiesThemeWinterIceOpacity, &g_Config.m_EcEntitiesThemeWinterIceOpacity, &Button, EcLocalize("Ice opacity"), 0, 100, &CUi::ms_LinearScrollbarScale, 0u, "%");
+			ModuleRect.HSplitTop(LineSize, &Button, &ModuleRect);
+			Ui()->DoScrollbarOption(&g_Config.m_EcEntitiesThemeWinterSnowfall, &g_Config.m_EcEntitiesThemeWinterSnowfall, &Button, EcLocalize("Falling snow"), 0, 100);
+
+			const int NumGroups = GameClient()->m_Background.NumGroups();
+			if(NumGroups > 0)
+				DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_EcEntitiesThemeWinterSnowfallAutoGroup, EcLocalize("Sort falling snow into background by parallax"), &g_Config.m_EcEntitiesThemeWinterSnowfallAutoGroup, &ModuleRect, LineSize);
+			if(NumGroups > 0 && (!g_Config.m_EcEntitiesThemeWinterSnowfallAutoGroup || HasSearch))
+			{
+				// All the way to the right is in front of everything, no matter how many groups the background has
+				int GroupsBehind = g_Config.m_EcEntitiesThemeWinterSnowfallGroup;
+				if(GroupsBehind < 0 || GroupsBehind > NumGroups)
+					GroupsBehind = NumGroups;
+				ModuleRect.HSplitTop(LineSize * 2.0f, &Button, &ModuleRect);
+				if(Ui()->DoScrollbarOption(&g_Config.m_EcEntitiesThemeWinterSnowfallGroup, &GroupsBehind, &Button, EcLocalize("Background groups behind the falling snow"), 0, NumGroups, &CUi::ms_LinearScrollbarScale, CUi::SCROLLBAR_OPTION_MULTILINE))
+					g_Config.m_EcEntitiesThemeWinterSnowfallGroup = GroupsBehind == NumGroups ? -1 : GroupsBehind;
+			}
+		},
+	});
+
 	/* Gores Mode */
 	vModules.push_back({
 		ESettingsModuleColumn::RIGHT,

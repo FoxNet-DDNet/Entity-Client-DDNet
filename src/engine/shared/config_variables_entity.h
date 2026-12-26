@@ -432,6 +432,15 @@ MACRO_CONFIG_STR(ClWhiteFeetSkin, ec_white_feet_skin, 24, "x_ninja", CFGFLAG_CLI
 MACRO_CONFIG_STR(ClPhysicBallsSkin, ec_physic_balls_skin, 24, "volleyball", CFGFLAG_CLIENT | CFGFLAG_SAVE, "Base skin for physic balls")
 MACRO_CONFIG_INT(ClPhysicBallsKillBorder, ec_physic_balls_kill_border, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Whether the kill border kills balls")
 
+// Entities Theme
+MACRO_CONFIG_INT(EcEntitiesTheme, ec_entities_theme, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Decorate the entities view (needs cl_overlay_entities 100) | 0 = off | 1 = winter")
+MACRO_CONFIG_INT(EcEntitiesThemeWinterSnowDepth, ec_entities_theme_winter_snow_depth, 8, 0, 16, CFGFLAG_CLIENT | CFGFLAG_SAVE, "How deep the snow on solid tiles is in the winter theme (0 = no snow on tiles)")
+MACRO_CONFIG_INT(EcEntitiesThemeWinterIceOpacity, ec_entities_theme_winter_ice_opacity, 30, 0, 100, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Opacity of the ice at the sides of solid tiles in the winter theme (0 = no ice)")
+MACRO_CONFIG_INT(EcEntitiesThemeWinterSnowAboveTees, ec_entities_theme_winter_snow_above_tees, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Draw the snow lying on tiles in front of tees in the winter theme")
+MACRO_CONFIG_INT(EcEntitiesThemeWinterSnowfall, ec_entities_theme_winter_snowfall, 50, 0, 100, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Amount of falling snow in the winter theme (0 = no falling snow)")
+MACRO_CONFIG_INT(EcEntitiesThemeWinterSnowfallAutoGroup, ec_entities_theme_winter_snowfall_auto_group, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Sort the falling snow into the entities background map by parallax, instead of using ec_entities_theme_winter_snowfall_group")
+MACRO_CONFIG_INT(EcEntitiesThemeWinterSnowfallGroup, ec_entities_theme_winter_snowfall_group, -1, -1, 1000, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Draw the falling snow behind this group of the entities background map and all groups after it (-1 = in front of all groups)")
+
 // Moving Tiles
 MACRO_CONFIG_INT(ClShowMovingTilesEntities, ec_show_moving_tiles_entities, 1, 0, 3, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show server-side moving tiles in entities | 1 = map design | 2 = use entities color | 3 = map design with entities color")
 MACRO_CONFIG_INT(ClPredictMovingTiles, ec_predict_moving_tiles, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Predict the moving tiles that have a predictable outcome on FoxNet servers (freeze, unfreeze and stoppers)")

@@ -6304,6 +6304,8 @@ public:
 			m_vStreamedVertexBuffers[i].Init(m_SwapChainImageCount);
 			m_vStreamedUniformBuffers[i].Init(m_SwapChainImageCount);
 		}
+		if(!ReserveUniformBuffers())
+			return -1;
 
 		m_vLastPipeline.resize(m_ThreadCount, VK_NULL_HANDLE);
 
@@ -6536,6 +6538,28 @@ public:
 	[[nodiscard]] bool GetUniformBufferObject(size_t RenderThreadIndex, bool RequiresSharedStagesDescriptor, SDeviceDescriptorSet &DescrSet, size_t ParticleCount, const void *pData, size_t DataSize)
 	{
 		return GetUniformBufferObjectImpl<IGraphics::SRenderSpriteInfo, 512, 128>(RenderThreadIndex, RequiresSharedStagesDescriptor, m_vStreamedUniformBuffers[RenderThreadIndex], DescrSet, pData, DataSize);
+	}
+
+	// EClient: creates the uniform buffers of all render threads up front. Otherwise that happens the first time
+	// that a thread draws sprites, and takes long enough to be noticeable as a drop in the FPS
+	[[nodiscard]] bool ReserveUniformBuffers()
+	{
+		const auto PrevImageIndex = m_CurImageIndex;
+		bool Success = true;
+		for(size_t ThreadIndex = 0; ThreadIndex < m_ThreadCount && Success; ++ThreadIndex)
+		{
+			for(size_t ImageIndex = 0; ImageIndex < m_SwapChainImageCount && Success; ++ImageIndex)
+			{
+				m_CurImageIndex = ImageIndex;
+				const IGraphics::SRenderSpriteInfo Info{};
+				SDeviceDescriptorSet DescrSet;
+				Success = GetUniformBufferObject(ThreadIndex, false, DescrSet, 1, &Info, sizeof(Info));
+				// marks it as unused again
+				UploadStreamedBuffer<false>(m_vStreamedUniformBuffers[ThreadIndex]);
+			}
+		}
+		m_CurImageIndex = PrevImageIndex;
+		return Success;
 	}
 
 	[[nodiscard]] bool CreateIndexBuffer(void *pData, size_t DataSize, VkBuffer &Buffer, SDeviceMemoryBlock &Memory)

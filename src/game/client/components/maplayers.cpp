@@ -57,6 +57,11 @@ void CMapLayers::OnStateChange(int NewState, int OldState)
 
 void CMapLayers::OnRender()
 {
+	RenderLayers(nullptr);
+}
+
+void CMapLayers::RenderLayers(const FCallbackMapRendererGroup &CallbackGroup)
+{
 	if(m_OnlineOnly && Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 		return;
 
@@ -72,5 +77,5 @@ void CMapLayers::OnRender()
 	m_Params.m_DebugRenderClusterClips = g_Config.m_DbgRenderClusterClips;
 	m_Params.m_DebugRenderTileClips = g_Config.m_DbgRenderTileClips;
 
-	m_MapRenderer.Render(m_Params);
+	m_MapRenderer.Render(m_Params, CallbackGroup);
 }

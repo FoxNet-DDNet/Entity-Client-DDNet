@@ -36,6 +36,9 @@ public:
 
 	void LoadBackground();
 	const char *MapName() const { return m_aMapName; }
+	// EClient: 0 if there is no background
+	int NumGroups() const { return m_Loaded ? NumRenderedGroups() : 0; }
+	const CMapItemGroup *GetGroup(int GroupId) const;
 };
 
 #endif

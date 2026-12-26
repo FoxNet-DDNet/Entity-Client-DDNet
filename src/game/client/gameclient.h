@@ -76,6 +76,7 @@
 #include "components/entity/auto_dummy_connect.h"
 #include "components/entity/browser_map_preview.h"
 #include "components/entity/chat_bubbles.h"
+#include "components/entity/entities_theme.h"
 #include "components/entity/entity.h"
 #include "components/entity/finish_prediction.h"
 #include "components/entity/freeze_kill.h"
@@ -282,6 +283,7 @@ public:
 	CBrowserMapPreview m_BrowserMapPreview;
 	CChatBubbles m_ChatBubbles;
 	CEClient m_EClient;
+	CEntitiesTheme m_EntitiesTheme;
 	CEntityInfo m_EntityInfo;
 	CFinishPrediction m_FinishPrediction;
 	CFreezeKill m_FreezeKill;

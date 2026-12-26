@@ -35,6 +35,10 @@ public:
 	virtual CCamera *GetCurCamera();
 
 	CEnvelopeState &EnvEvaluator() { return m_EnvEvaluator; }
+	int NumRenderedGroups() const { return m_MapRenderer.NumGroups(); }
+
+protected:
+	void RenderLayers(const FCallbackMapRendererGroup &CallbackGroup);
 
 private:
 	CRenderLayerParams m_Params;

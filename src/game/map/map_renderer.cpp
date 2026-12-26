@@ -155,7 +155,7 @@ void CMapRenderer::Load(ERenderType Type, CLayers *pLayers, IMapImages *pMapImag
 	}
 }
 
-void CMapRenderer::Render(const CRenderLayerParams &Params)
+void CMapRenderer::Render(const CRenderLayerParams &Params, const FCallbackMapRendererGroup &CallbackGroup)
 {
 	CScreenRect ScreenRect = Graphics()->GetScreen();
 
@@ -163,7 +163,15 @@ void CMapRenderer::Render(const CRenderLayerParams &Params)
 	for(auto &pRenderLayer : m_vpRenderLayers)
 	{
 		if(pRenderLayer->IsGroup())
+		{
+			if(CallbackGroup)
+			{
+				// Reset clip from previous group
+				Graphics()->ClipDisable();
+				CallbackGroup(pRenderLayer->GetGroup());
+			}
 			DoRenderGroup = pRenderLayer->DoRender(Params);
+		}
 
 		if(!DoRenderGroup)
 			continue;
