@@ -40,6 +40,9 @@ static constexpr float DORMANT_ALPHA = 0.35f;
 // squaring off their corners
 static constexpr float ELEMENT_ROUNDING = 2.0f;
 
+// Resizing by hand moves in whole percents, except where it lands on a neighbour's size
+static constexpr float SCALE_DRAG_STEP = 0.01f;
+
 CHudLayout &CHudEditor::Layout() const
 {
 	return GameClient()->m_Hud.HudLayout();
@@ -70,6 +73,8 @@ void CHudEditor::SetActive(bool Active)
 	// holding an element that then never gets pushed or pulled flush again.
 	m_Drag = EDrag::NONE;
 	m_SnapDisabled = false;
+	m_SnapLineX.reset();
+	m_SnapLineY.reset();
 	m_Popup.reset();
 	Layout().ClearHeld();
 	Layout().SetPushSuspended(false);
@@ -108,14 +113,23 @@ vec2 CHudEditor::CornerPos(EHudElement Element, int Corner) const
 	return Rect.m_Pos + vec2(Rect.m_Size.x * FractionX, Rect.m_Size.y * FractionY);
 }
 
-std::optional<int> CHudEditor::CornerAt(EHudElement Element, vec2 Pos) const
+float CHudEditor::HandleSize(EHudElement Element) const
 {
-	for(int Corner = 0; Corner < NUM_CORNERS; Corner++)
-	{
-		if(distance(Pos, CornerPos(Element, Corner)) <= HANDLE_SIZE)
-			return Corner;
-	}
-	return std::nullopt;
+	const CHudLayout::CRect Rect = Layout().ResolvedRect(Element);
+	return std::clamp(std::min(Rect.m_Size.x, Rect.m_Size.y) * 0.35f, HANDLE_SIZE_MIN, HANDLE_SIZE);
+}
+
+float CHudEditor::CornerDistance(EHudElement Element, vec2 Pos) const
+{
+	float Distance = distance(Pos, CornerPos(Element, 0));
+	for(int Corner = 1; Corner < NUM_CORNERS; Corner++)
+		Distance = std::min(Distance, distance(Pos, CornerPos(Element, Corner)));
+	return Distance;
+}
+
+bool CHudEditor::CornerAt(EHudElement Element, vec2 Pos) const
+{
+	return CornerDistance(Element, Pos) <= HandleSize(Element);
 }
 
 std::optional<EHudElement> CHudEditor::ElementAt(vec2 Pos) const
@@ -144,11 +158,37 @@ std::optional<EHudElement> CHudEditor::ElementAt(vec2 Pos) const
 		}
 	}
 
+	if(Found.has_value())
+		return Found;
+
+	// The corners can be grabbed from just outside as well, which only counts where there is no
+	// element under the cursor to mean instead
+	float ClosestDistance = 0.0f;
+	for(int i = 0; i < (int)EHudElement::NUM_HUD_ELEMENTS; i++)
+	{
+		const EHudElement Element = (EHudElement)i;
+		const CHudLayout::CRect Rect = Layout().ResolvedRect(Element);
+		if(!CHudLayout::IsMovable(Element) || Rect.m_Size.x <= 0.0f || Rect.m_Size.y <= 0.0f || !CornerAt(Element, Pos))
+			continue;
+
+		const float Distance = CornerDistance(Element, Pos);
+		if(!Found.has_value() || Distance < ClosestDistance)
+		{
+			Found = Element;
+			ClosestDistance = Distance;
+		}
+	}
+
 	return Found;
 }
 
 void CHudEditor::SnapOffset(EHudElement Element, vec2 &Offset)
 {
+	// A line that has already been latched onto is kept as a fixed number and released only once
+	// the element is clearly away from it, so a line that shifts underneath cannot drag the
+	// element along with it
+	const std::optional<float> HeldX = m_SnapLineX;
+	const std::optional<float> HeldY = m_SnapLineY;
 	m_SnapLineX.reset();
 	m_SnapLineY.reset();
 
@@ -157,12 +197,6 @@ void CHudEditor::SnapOffset(EHudElement Element, vec2 &Offset)
 
 	Layout().SetOffset(Element, Offset);
 	const CHudLayout::CRect Rect = Layout().ResolvedRect(Element);
-
-	// A line that has already been latched onto is kept as a fixed number and released only once
-	// the element is clearly away from it, so a line that shifts underneath cannot drag the
-	// element along with it
-	const std::optional<float> HeldX = m_SnapLineX;
-	const std::optional<float> HeldY = m_SnapLineY;
 
 	float aLinesX[3 + (int)EHudElement::NUM_HUD_ELEMENTS * 3];
 	float aLinesY[3 + (int)EHudElement::NUM_HUD_ELEMENTS * 3];
@@ -183,7 +217,9 @@ void CHudEditor::SnapOffset(EHudElement Element, vec2 &Offset)
 
 	for(int i = 0; i < (int)EHudElement::NUM_HUD_ELEMENTS; i++)
 	{
-		if((EHudElement)i == Element)
+		// Whatever is attached to the dragged element follows it a frame behind, so its lines are
+		// where the element itself just was and would hold it there
+		if((EHudElement)i == Element || Layout().IsAttachedTo((EHudElement)i, Element))
 			continue;
 
 		const CHudLayout::CRect Other = Layout().ResolvedRect((EHudElement)i);
@@ -201,8 +237,10 @@ void CHudEditor::SnapOffset(EHudElement Element, vec2 &Offset)
 	const float aEdgesX[3] = {Rect.m_Pos.x, Rect.m_Pos.x + Rect.m_Size.x * 0.5f, Rect.m_Pos.x + Rect.m_Size.x};
 	const float aEdgesY[3] = {Rect.m_Pos.y, Rect.m_Pos.y + Rect.m_Size.y * 0.5f, Rect.m_Pos.y + Rect.m_Size.y};
 
+	// Distances are compared as a share of how far each line reaches, so another line has to be
+	// clearly closer than the one being held before it takes over
 	float BestX = 0.0f;
-	float BestDistanceX = SNAP_RELEASE_DISTANCE;
+	float BestDistanceX = 1.0f;
 	for(int i = 0; i < NumLinesX; i++)
 	{
 		const bool Latched = HeldX.has_value() && aLinesX[i] == HeldX.value();
@@ -210,9 +248,9 @@ void CHudEditor::SnapOffset(EHudElement Element, vec2 &Offset)
 		for(const float Edge : aEdgesX)
 		{
 			const float Delta = aLinesX[i] - Edge;
-			if(absolute(Delta) < Limit && absolute(Delta) < BestDistanceX)
+			if(absolute(Delta) / Limit < BestDistanceX)
 			{
-				BestDistanceX = absolute(Delta);
+				BestDistanceX = absolute(Delta) / Limit;
 				BestX = Delta;
 				m_SnapLineX = aLinesX[i];
 			}
@@ -220,7 +258,7 @@ void CHudEditor::SnapOffset(EHudElement Element, vec2 &Offset)
 	}
 
 	float BestY = 0.0f;
-	float BestDistanceY = SNAP_RELEASE_DISTANCE;
+	float BestDistanceY = 1.0f;
 	for(int i = 0; i < NumLinesY; i++)
 	{
 		const bool Latched = HeldY.has_value() && aLinesY[i] == HeldY.value();
@@ -228,9 +266,9 @@ void CHudEditor::SnapOffset(EHudElement Element, vec2 &Offset)
 		for(const float Edge : aEdgesY)
 		{
 			const float Delta = aLinesY[i] - Edge;
-			if(absolute(Delta) < Limit && absolute(Delta) < BestDistanceY)
+			if(absolute(Delta) / Limit < BestDistanceY)
 			{
-				BestDistanceY = absolute(Delta);
+				BestDistanceY = absolute(Delta) / Limit;
 				BestY = Delta;
 				m_SnapLineY = aLinesY[i];
 			}
@@ -272,7 +310,7 @@ void CHudEditor::RenderElement(EHudElement Element, bool Hovered) const
 		const float Thickness = 0.8f;
 		// Kept short enough that the arms reaching in from opposite corners cannot meet and lay
 		// over each other along a short edge
-		const float Arm = std::min(HANDLE_SIZE, std::min(Rect.m_Size.x, Rect.m_Size.y) * 0.45f);
+		const float Arm = std::min(HandleSize(Element), std::min(Rect.m_Size.x, Rect.m_Size.y) * 0.45f);
 		for(int Corner = 0; Movable && Corner < NUM_CORNERS; Corner++)
 		{
 			const vec2 Pos = CornerPos(Element, Corner);
@@ -295,6 +333,7 @@ void CHudEditor::RenderElement(EHudElement Element, bool Hovered) const
 
 float CHudEditor::SnapScale(EHudElement Element, float Scale) const
 {
+	Scale = std::round(Scale / SCALE_DRAG_STEP) * SCALE_DRAG_STEP;
 	if(m_SnapDisabled)
 		return Scale;
 
@@ -534,6 +573,7 @@ void CHudEditor::RenderPopup()
 	// by side and the full reset, plus the rows that only appear when they have something to say.
 	// Counted rather than guessed, so the panel is never left with a dead strip along the bottom or
 	// a row cut off the end of it.
+	const int MaxRows = 13 + (pEnabled == nullptr ? 0 : 1) + (pEnabled2 == nullptr ? 0 : 1) + (CHudLayout::ThirdEnabledSetting(Element) == nullptr ? 0 : 1);
 	const int NumRows = 9 + (pEnabled == nullptr ? 0 : 1) + (pEnabled2 == nullptr ? 0 : 1) + (pEnabled3 == nullptr ? 0 : 1) + (Pushes ? 1 : 0) + (Attached ? 3 : 0);
 
 	CUIRect Popup;
@@ -573,8 +613,10 @@ void CHudEditor::RenderPopup()
 
 	if(!m_PopupAnchor.has_value())
 	{
-		// Held inside the screen, for the case where no side had room for it
-		m_PopupAnchor = vec2(std::clamp(WantedX, 0.0f, Screen.w - Popup.w), std::clamp(WantedY, 0.0f, Screen.h - Popup.h));
+		// Held inside the screen, for the case where no side had room for it. Room is kept for every
+		// row it could still grow, since moving it later would pull it out from under the cursor.
+		const float MaxHeight = Padding * 2.0f + LineHeight * MaxRows + Spacing * (MaxRows - 1);
+		m_PopupAnchor = vec2(std::clamp(WantedX, 0.0f, Screen.w - Popup.w), std::clamp(WantedY, 0.0f, std::max(Screen.h - MaxHeight, 0.0f)));
 	}
 	Popup.x = m_PopupAnchor.value().x;
 	Popup.y = m_PopupAnchor.value().y;
@@ -682,7 +724,8 @@ void CHudEditor::RenderPopup()
 	}
 
 	{
-		// Held in hundredths, which is the step the scale is stored at anyway
+		// Whole percents. A scale that was matched to a neighbour is finer than that, and stays so
+		// until the number is actually changed.
 		static int s_Scale;
 		static CButtonContainer s_Less, s_More;
 		NextRow();
@@ -706,13 +749,14 @@ void CHudEditor::RenderPopup()
 			Attached ? Localize(CHudLayout::ElementDisplayName(Placement.m_AttachTarget)) : Localize("none"), &Delta);
 		if(Delta != 0)
 		{
-			// Steps through every element and a none at the end, skipping itself
+			// Steps through every element and a none at the end, skipping itself and whatever is
+			// attached to it already
 			const int Count = (int)EHudElement::NUM_HUD_ELEMENTS + 1;
 			int Next = Attached ? (int)Placement.m_AttachTarget : (int)EHudElement::NUM_HUD_ELEMENTS;
 			do
 			{
 				Next = ((Next + Delta) % Count + Count) % Count;
-			} while(Next == (int)Element);
+			} while(Next != (int)EHudElement::NUM_HUD_ELEMENTS && !Layout().CanAttach(Element, (EHudElement)Next));
 
 			if(Next == (int)EHudElement::NUM_HUD_ELEMENTS)
 			{
@@ -826,37 +870,26 @@ void CHudEditor::OnRender()
 	{
 		if(!OverPopup && Ui()->MouseButtonClicked(0))
 		{
-			// The corners sit on the element's edge, so they have to be tested before the body
-			for(int i = 0; i < (int)EHudElement::NUM_HUD_ELEMENTS; i++)
+			// Only ever the element that is lit up, so a click cannot land on a different one
+			const std::optional<EHudElement> Hit = ElementAt(Mouse);
+			if(Hit.has_value() && CornerAt(Hit.value(), Mouse))
 			{
-				if(!CHudLayout::IsMovable((EHudElement)i))
-					continue;
-
-				const CHudLayout::CRect Rect = Layout().ResolvedRect((EHudElement)i);
-				if(Rect.m_Size.x <= 0.0f || Rect.m_Size.y <= 0.0f)
-					continue;
-				if(!CornerAt((EHudElement)i, Mouse).has_value())
-					continue;
-
 				m_Drag = EDrag::RESIZE;
-				m_DragElement = (EHudElement)i;
+				m_DragElement = Hit.value();
 				m_DragStartScale = Layout().Placement(m_DragElement).m_Scale;
-				m_DragStartReach = std::max(distance(Mouse, Layout().AnchorPos(m_DragElement)), 0.001f);
-				break;
+				m_DragStartAnchor = Layout().AnchorPos(m_DragElement);
+				m_DragStartReach = std::max(distance(Mouse, m_DragStartAnchor), 0.001f);
 			}
-
-			if(m_Drag == EDrag::NONE)
+			// A centred attachment decides the position on its own, so a drag would only spring
+			// back when let go of
+			else if(Hit.has_value() && !Layout().IsCenteredOnTarget(Hit.value()))
 			{
-				const std::optional<EHudElement> Hit = ElementAt(Mouse);
-				// A centred attachment decides the position on its own, so a drag would only
-				// spring back when let go of
-				if(Hit.has_value() && !Layout().IsCenteredOnTarget(Hit.value()))
-				{
-					m_Drag = EDrag::MOVE;
-					m_DragElement = Hit.value();
-					m_DragStartMouse = Mouse;
-					m_DragStartOffset = Layout().Placement(m_DragElement).m_Offset;
-				}
+				m_Drag = EDrag::MOVE;
+				m_DragElement = Hit.value();
+				m_DragStartMouse = Mouse;
+				// From where it is on screen. The stored offset can reach past an edge after the
+				// element has been resized, and that part would have to be dragged back first.
+				m_DragStartOffset = Layout().ClampOffset(m_DragElement, Layout().Placement(m_DragElement).m_Offset);
 			}
 		}
 		else if(!OverPopup && Ui()->MouseButtonClicked(1))
@@ -880,8 +913,9 @@ void CHudEditor::OnRender()
 	else if(m_Drag == EDrag::RESIZE)
 	{
 		// Scaling follows how much further the cursor got from the anchor, which is the one point
-		// on the element that scaling leaves alone
-		const float Reach = distance(Mouse, Layout().AnchorPos(m_DragElement));
+		// on the element that scaling leaves alone. Taken from when the drag started, because an
+		// element that outgrows the edge it is against gets moved, and its anchor along with it.
+		const float Reach = distance(Mouse, m_DragStartAnchor);
 		Layout().SetScale(m_DragElement, SnapScale(m_DragElement, m_DragStartScale * Reach / m_DragStartReach));
 		m_SnapLineX.reset();
 		m_SnapLineY.reset();

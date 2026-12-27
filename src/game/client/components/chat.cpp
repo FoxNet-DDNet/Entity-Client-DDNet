@@ -2023,10 +2023,12 @@ void CChat::OnRender()
 		// EClient>
 	}
 
+	// EClient: the hud editor can ask for elements that are switched off
+	const bool ShowChat = g_Config.m_ClShowChat || GameClient()->m_HudEditor.IsPreviewing();
 #if defined(CONF_VIDEORECORDER)
-	if(!((g_Config.m_ClShowChat && !IVideo::Current()) || (g_Config.m_ClVideoShowChat && IVideo::Current())))
+	if(!((ShowChat && !IVideo::Current()) || (g_Config.m_ClVideoShowChat && IVideo::Current())))
 #else
-	if(!g_Config.m_ClShowChat)
+	if(!ShowChat)
 #endif
 	{
 		m_HoveringMessage = false; // EClient: no messages are rendered, so nothing can be hovered

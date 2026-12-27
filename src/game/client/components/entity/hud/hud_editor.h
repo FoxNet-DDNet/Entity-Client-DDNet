@@ -60,6 +60,7 @@ private:
 	EHudElement m_DragElement = EHudElement::HEALTH_AMMO;
 	vec2 m_DragStartMouse = vec2(0.0f, 0.0f);
 	vec2 m_DragStartOffset = vec2(0.0f, 0.0f);
+	vec2 m_DragStartAnchor = vec2(0.0f, 0.0f);
 	float m_DragStartScale = 1.0f;
 	float m_DragStartReach = 0.0f;
 
@@ -97,8 +98,18 @@ private:
 	 */
 	vec2 CornerPos(EHudElement Element, int Corner) const;
 
-	std::optional<int> CornerAt(EHudElement Element, vec2 Pos) const;
+	/**
+	 * How far from a corner it can still be grabbed. Smaller on small elements, which would
+	 * otherwise be all corner with nothing left to drag them by.
+	 */
+	float HandleSize(EHudElement Element) const;
+	float CornerDistance(EHudElement Element, vec2 Pos) const;
+	bool CornerAt(EHudElement Element, vec2 Pos) const;
 
+	/**
+	 * The element a click at this position is meant for: the smallest one under it, or else one
+	 * whose corner is within reach.
+	 */
 	std::optional<EHudElement> ElementAt(vec2 Pos) const;
 
 	/**
@@ -132,6 +143,7 @@ private:
 
 	static constexpr int NUM_CORNERS = 4;
 	static constexpr float HANDLE_SIZE = 4.0f;
+	static constexpr float HANDLE_SIZE_MIN = 1.5f;
 	static constexpr float SNAP_DISTANCE = 3.0f;
 	// A line already latched onto holds until the element is this far from it, so hovering at the
 	// edge of the snap radius does not flicker in and out

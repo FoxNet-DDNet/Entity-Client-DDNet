@@ -1971,6 +1971,10 @@ void CHud::OnRender()
 		&g_Config.m_ClShowFrozenText,
 		&g_Config.m_ClNotifyWhenLast,
 		&g_Config.m_ClShowhudTimeCpDiff,
+		&g_Config.m_ClShowhudTimer,
+		&g_Config.m_ClShowhudSpectator,
+		&g_Config.m_ClShowLocalTimeAlways,
+		&g_Config.m_ClShowhudFinishPrediction,
 		&g_Config.m_ClLocalPracticeAlert}; // EClient
 	int aPreviewSavedConfigs[std::size(apPreviewConfigs)];
 
@@ -2003,7 +2007,9 @@ void CHud::OnRender()
 		for(size_t i = 0; i < std::size(apPreviewConfigs); i++)
 		{
 			aPreviewSavedConfigs[i] = *apPreviewConfigs[i];
-			*apPreviewConfigs[i] = 1;
+			// Some of these have more than one way of being on, which is not this one's to change
+			if(*apPreviewConfigs[i] == 0)
+				*apPreviewConfigs[i] = 1;
 		}
 
 		// A DDRace server reports no health, armor or ammo at all, so those meters would stay
@@ -2364,28 +2370,17 @@ void CHud::RenderDDRaceEffects()
 
 	const bool ShowFinish = m_DDRaceTime && m_ShowFinishTime && m_FinishTimeLastReceivedTick + TickSpeed * 6 > Tick;
 
-	// EClient: nobody finishes a race to order, so while the editor is open the shout says how big
-	// it would be if someone had. Only the editor ever asks: once it is up it reports what it is
-	// actually drawing, and while it is down nothing else reads the rect of an element that is not
-	// on screen. The width follows the time text, so a constant in the table cannot be right.
-	if(!ShowFinish && PreviewActive())
-	{
-		// Zero padded, because that is what str_time writes for anything under an hour -- a sample
-		// a character short of the real thing makes the box narrower than the text it stands for
-		const char *pSample = "Finish time: 00:00.00";
-		const float SampleWidth = TextRender()->TextWidth(FINISH_TIME_FONT_SIZE, pSample);
-		m_HudLayout.ReportNominalRect(EHudElement::FINISH_TIME,
-			vec2(m_Width / 2.0f - SampleWidth / 2.0f, FINISH_TIME_Y), vec2(SampleWidth, FINISH_TIME_FONT_SIZE));
-	}
+	// EClient: nobody finishes a race to order, so while the editor is open a made up time stands in
+	const bool SampleFinish = !ShowFinish && PreviewActive();
 
-	if(ShowFinish)
+	if(ShowFinish || SampleFinish)
 	{
 		char aBuf[64];
 		char aTime[32];
-		str_time(m_DDRaceTime, ETimeFormat::HOURS_CENTISECS, aTime, sizeof(aTime));
+		str_time(SampleFinish ? 0 : m_DDRaceTime, ETimeFormat::HOURS_CENTISECS, aTime, sizeof(aTime));
 		str_format(aBuf, sizeof(aBuf), "Finish time: %s", aTime);
 
-		const float Alpha = BlendOut(m_FinishTimeLastReceivedTick);
+		const float Alpha = SampleFinish ? 1.0f : BlendOut(m_FinishTimeLastReceivedTick);
 		TextRender()->TextColor(1, 1, 1, Alpha);
 
 		if(!m_HudLayout.IsOccluded(EHudElement::FINISH_TIME))
@@ -2498,8 +2493,10 @@ void CHud::RenderRecord()
 	// what is actually drawn rather than assumed. The second line is only sometimes there.
 	float MaxX = 0.0f;
 	float MaxY = 0.0f;
+	float MinY = 0.0f;
 	auto TrackLine = [&](const char *pLabel, const char *pTime, float LineY) {
 		MaxX = std::max(MaxX, std::max(5.0f + TextRender()->TextWidth(6.0f, pLabel), 53.0f + TextRender()->TextWidth(6.0f, pTime)));
+		MinY = MaxY == 0.0f ? LineY : std::min(MinY, LineY);
 		MaxY = std::max(MaxY, LineY + 6.0f);
 	};
 
@@ -2528,7 +2525,7 @@ void CHud::RenderRecord()
 			str_time(TimeCentiseconds, ETimeFormat::HOURS_CENTISECS, aTime, sizeof(aTime));
 			str_format(aBuf, sizeof(aBuf), "%s%s", PlayerTimeSeconds > 3600 ? "" : "   ", aTime);
 			TextRender()->Text(47, 117, 6, aBuf, -1.0f);
-			TrackLine(Localize("Personal best:"), aBuf, 82.0f); // EClient
+			TrackLine(Localize("Personal best:"), aBuf, 117.0f); // EClient
 		}
 	}
 	else
@@ -2542,12 +2539,12 @@ void CHud::RenderRecord()
 			str_time_float(PlayerRecord, ETimeFormat::HOURS_CENTISECS, aTime, sizeof(aTime));
 			str_format(aBuf, sizeof(aBuf), "%s%s", PlayerRecord > 3600 ? "" : "   ", aTime);
 			TextRender()->Text(47, 117, 6, aBuf, -1.0f);
-			TrackLine(Localize("Personal best:"), aBuf, 82.0f); // EClient
+			TrackLine(Localize("Personal best:"), aBuf, 117.0f); // EClient
 		}
 	}
 	// EClient
 	if(MaxX > 0.0f)
-		m_HudLayout.ReportNaturalRect(EHudElement::RECORD, vec2(0.0f, 110.0f), vec2(MaxX - 5.0f, MaxY - 103.0f));
+		m_HudLayout.ReportNaturalRect(EHudElement::RECORD, vec2(0.0f, MinY), vec2(MaxX - 5.0f, MaxY - MinY));
 }
 
 void CHud::FreezeHelpers()

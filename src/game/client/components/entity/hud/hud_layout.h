@@ -273,6 +273,17 @@ public:
 	bool IsCenteredOnTarget(EHudElement Element) const;
 
 	/**
+	 * Whether an element is attached to another one, directly or through others in between.
+	 */
+	bool IsAttachedTo(EHudElement Element, EHudElement Target) const;
+
+	/**
+	 * Whether attaching to a target would work out. Two elements that follow each other never
+	 * settle, so anything that already hangs off the element itself is refused.
+	 */
+	bool CanAttach(EHudElement Element, EHudElement Target) const;
+
+	/**
 	 * Exempts one element from being shoved around and from being pulled flush.
 	 *
 	 * The editor holds the element under the cursor here. Without it the solver keeps relocating
@@ -360,6 +371,10 @@ public:
 	float MaxScale(EHudElement Element) const;
 
 	void SetScale(EHudElement Element, float Scale);
+
+	/**
+	 * Changes the anchor without moving the element, by taking up the difference in its offset.
+	 */
 	void SetAnchor(EHudElement Element, EHudAnchor Anchor);
 	void ResetElement(EHudElement Element);
 

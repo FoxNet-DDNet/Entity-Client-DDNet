@@ -208,7 +208,9 @@ static constexpr float PUSH_CROSS_FRACTION = 0.5f;
 
 // Placements are held to these steps, so that what the editor shows is exactly what is stored
 static constexpr float OFFSET_STEP = 0.1f;
-static constexpr float SCALE_STEP = 0.01f;
+// Much finer than the whole percents the editor works in, so that a scale picked to match a
+// neighbour's size does not get rounded away from it again
+static constexpr float SCALE_STEP = 0.0001f;
 
 static constexpr float MIN_SCALE = 0.35f;
 static constexpr float MAX_SCALE = 10.0f;
@@ -870,7 +872,7 @@ void CHudLayout::FreeSpanX(EHudElement Element, float Y, float Height, float Pre
 		if((EHudElement)i == Element || !IsLive((EHudElement)i))
 			continue;
 
-		if(m_aPlacements[i].m_AttachTarget == Element)
+		if(IsAttachedTo((EHudElement)i, Element))
 			continue;
 
 		const CRect Other = ResolvedRect((EHudElement)i);
@@ -1023,7 +1025,9 @@ void CHudLayout::ConHudAnchor(IConsole::IResult *pResult, void *pUserData)
 		return;
 	}
 
-	pThis->SetAnchor(Element, Anchor);
+	// Set as it is, without making up for it in the offset. The offset has a command of its own, and
+	// a config has to come out the same whichever order its lines are in.
+	pThis->m_aPlacements[(int)Element].m_Anchor = Anchor;
 }
 
 void CHudLayout::ConHudPush(IConsole::IResult *pResult, void *pUserData)
@@ -1078,9 +1082,9 @@ void CHudLayout::ConHudAttach(IConsole::IResult *pResult, void *pUserData)
 		pThis->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "hud_layout", "unknown attach target, use hud_list or none");
 		return;
 	}
-	if(!Detach && Target == Element)
+	if(!Detach && !pThis->CanAttach(Element, Target))
 	{
-		pThis->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "hud_layout", "an element cannot be attached to itself");
+		pThis->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "hud_layout", "an element cannot be attached to itself or to something attached to it");
 		return;
 	}
 
@@ -1208,18 +1212,27 @@ void CHudLayout::SetScale(EHudElement Element, float Scale)
 	if(m_aPlacements[(int)Element].m_Scale == Scale)
 		return;
 
+	// Growing an element that was already against an edge pushes it over. The offset is left alone
+	// all the same, since it is clamped again wherever it is used, and writing the clamped one back
+	// would leave the element displaced after it has been shrunk again.
 	m_aPlacements[(int)Element].m_Scale = Scale;
-	// Growing an element that was already against an edge pushes it over
-	SetOffset(Element, m_aPlacements[(int)Element].m_Offset);
 	// Cached text containers were rasterized at the old scale and would render blurry.
 	m_ContainersDirty = true;
 }
 
 void CHudLayout::SetAnchor(EHudElement Element, EHudAnchor Anchor)
 {
-	m_aPlacements[(int)Element].m_Anchor = Anchor;
-	// A different anchor moves the rect, which can put it over an edge
-	SetOffset(Element, m_aPlacements[(int)Element].m_Offset);
+	CPlacement &Placement = m_aPlacements[(int)Element];
+	const vec2 OldPos = RectForOffset(Element, Placement.m_Offset).m_Pos;
+	Placement.m_Anchor = Anchor;
+	Placement.m_Offset += OldPos - RectForOffset(Element, Placement.m_Offset).m_Pos;
+
+	// Stepping through the anchors and back again should end up exactly where it started, or an
+	// element that was never moved would count as moved
+	if(absolute(Placement.m_Offset.x) < 0.001f)
+		Placement.m_Offset.x = 0.0f;
+	if(absolute(Placement.m_Offset.y) < 0.001f)
+		Placement.m_Offset.y = 0.0f;
 }
 
 void CHudLayout::ResetElement(EHudElement Element)
@@ -1338,6 +1351,9 @@ bool CHudLayout::IsMovable(EHudElement Element)
 
 void CHudLayout::SetAttach(EHudElement Element, EHudElement Target, EHudPushDirection Side, float Gap)
 {
+	if(Side != EHudPushDirection::NONE && Target != ATTACH_NONE && !CanAttach(Element, Target))
+		return;
+
 	CPlacement &Placement = m_aPlacements[(int)Element];
 	Placement.m_AttachTarget = Side == EHudPushDirection::NONE ? ATTACH_NONE : Target;
 	Placement.m_AttachSide = Side;
@@ -1359,6 +1375,25 @@ bool CHudLayout::IsCenteredOnTarget(EHudElement Element) const
 	const CPlacement &Placement = m_aPlacements[(int)Element];
 	return Placement.m_AttachCentered && Placement.m_AttachTarget != ATTACH_NONE &&
 	       IsLive(Element) && IsLive(Placement.m_AttachTarget);
+}
+
+bool CHudLayout::IsAttachedTo(EHudElement Element, EHudElement Target) const
+{
+	// Counted, because nothing stops two elements from being attached to each other
+	for(int i = 0; i < (int)EHudElement::NUM_HUD_ELEMENTS; i++)
+	{
+		Element = m_aPlacements[(int)Element].m_AttachTarget;
+		if(Element == ATTACH_NONE)
+			return false;
+		if(Element == Target)
+			return true;
+	}
+	return false;
+}
+
+bool CHudLayout::CanAttach(EHudElement Element, EHudElement Target) const
+{
+	return Target != Element && !IsAttachedTo(Target, Element);
 }
 
 void CHudLayout::SetPush(EHudElement Element, EHudPushDirection Direction, int Priority, float Gap)
@@ -1414,7 +1449,7 @@ void CHudLayout::ConfigSaveCallback(IConfigManager *pConfigManager, void *pUserD
 		}
 		if(Placement.m_Scale != 1.0f)
 		{
-			str_format(aBuf, sizeof(aBuf), "hud_scale %s %.3f", pName, Placement.m_Scale);
+			str_format(aBuf, sizeof(aBuf), "hud_scale %s %.4f", pName, Placement.m_Scale);
 			pConfigManager->WriteLine(aBuf, ConfigDomain::ENTITYHUDLAYOUT);
 		}
 		if(Placement.m_Offset.x != 0.0f || Placement.m_Offset.y != 0.0f)

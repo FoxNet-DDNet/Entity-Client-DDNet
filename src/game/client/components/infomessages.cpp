@@ -511,6 +511,31 @@ void CInfoMessages::OnRender()
 		}
 	}
 
+	// EClient: nobody dies to order, so while the editor is open and there is nothing to show, a few
+	// made up rows stand in. Kept out of the message list, which has side effects of its own.
+	const CHudEditor &HudEditor = GameClient()->m_HudEditor;
+	const int LocalId = GameClient()->m_Snap.m_LocalClientId;
+	if(!Occluded && y == StartY && HudEditor.IsActive() && (g_Config.m_ClShowKillMessages || HudEditor.IsPreviewing()) &&
+		LocalId >= 0 && GameClient()->m_aClients[LocalId].m_Active)
+	{
+		const auto &LocalClient = GameClient()->m_aClients[LocalId];
+		CInfoMsg Sample = CreateInfoMsg(TYPE_KILL);
+		Sample.m_TeamSize = 1;
+		Sample.m_aVictimIds[0] = LocalId;
+		Sample.m_apVictimManagedTeeRenderInfos[0] = GameClient()->CreateManagedTeeRenderInfo(LocalClient);
+		str_copy(Sample.m_aVictimName, LocalClient.m_aName);
+		Sample.m_pKillerManagedTeeRenderInfo = Sample.m_apVictimManagedTeeRenderInfos[0];
+		str_copy(Sample.m_aKillerName, "nameless tee");
+		Sample.m_Weapon = WEAPON_HAMMER;
+		CreateTextContainersIfNotCreated(Sample);
+		for(int i = 0; i < 3; i++)
+		{
+			Left = std::min(Left, RenderKillMsg(Sample, StartX, y));
+			y += ROW_HEIGHT;
+		}
+		DeleteTextContainers(Sample);
+	}
+
 	// EClient: reported in HUD units, which is the space the layout works in
 	if(!Occluded && y > StartY)
 	{
