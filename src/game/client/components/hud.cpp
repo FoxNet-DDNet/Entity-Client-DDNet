@@ -2562,14 +2562,6 @@ void CHud::FreezeHelpers()
 	m_HudLayout.ReportNominalRect(EHudElement::NOTIFY_LAST,
 		vec2(NOTIFY_LAST_X, 4.0f), vec2(TextRender()->TextWidth(14.0f, g_Config.m_ClNotifyWhenLastText), 14.0f));
 
-	// EClient: this used to know about the media island and the fps counter by name. It now asks
-	// the layout what room every element that is actually on screen leaves it, so anything moved
-	// into its band is taken into account without this having to be told about it.
-	constexpr float OverlapPadding = 2.0f;
-	auto GetSpan = [&](float Y, float Height, float PreferredX, float &Left, float &Right) {
-		m_HudLayout.FreeSpanX(EHudElement::FROZEN_TEES, Y, Height, PreferredX, OverlapPadding, Left, Right);
-	};
-
 	// EClient: where the tee row goes and how far it may run, worked out once. Both the row itself
 	// and the rect handed to the layout come from these, so the box the editor draws and the row it
 	// draws cannot drift apart. It starts clear of anything to its left and stops short of anything
@@ -2578,10 +2570,48 @@ void CHud::FreezeHelpers()
 	const float TeeSize = g_Config.m_ClFrozenHudTeeSize;
 	const float TeeRowY = 0.0f;
 	const float TeeDefaultX = m_Width / 2 + 38.0f * (m_Width / m_Height) / 1.78f - TeeSize / 2.0f;
-	float TeeSpanLeft, TeeSpanRight;
-	GetSpan(TeeRowY, TeeSize, TeeDefaultX, TeeSpanLeft, TeeSpanRight);
-	const float TeeHudX = std::max(TeeDefaultX, TeeSpanLeft);
-	const int TeeRoom = std::max(round_truncate((TeeSpanRight - TeeHudX) / TeeSize), 0);
+	float TeeHudX = TeeDefaultX;
+	// As many as the limits further down allow, until something turns out to be in the way
+	int TeeRoom = MAX_CLIENTS;
+
+	// EClient: the neighbours are looked up around where the row has been put, not around where it
+	// starts out. Otherwise the island growing at the top of the screen moves a row that was
+	// dragged somewhere else entirely. An attached row is placed by its target and dodges nothing.
+	const CHudLayout::CPlacement &TeePlacement = m_HudLayout.Placement(EHudElement::FROZEN_TEES);
+	if(TeePlacement.m_AttachTarget == EHudElement::NUM_HUD_ELEMENTS)
+	{
+		constexpr float OverlapPadding = 2.0f;
+		const float Scale = TeePlacement.m_Scale;
+		const vec2 AnchorFraction = CHudLayout::AnchorFraction(TeePlacement.m_Anchor);
+		// Scaling about the anchor moves the left edge by this much of the row's width
+		const float ScaleShift = AnchorFraction.x * (1.0f - Scale);
+		const float PlacedX = TeeDefaultX + TeePlacement.m_Offset.x;
+		const float PlacedHeight = TeeSize * Scale;
+		const float PlacedY = std::clamp(TeeRowY + TeePlacement.m_Offset.y + AnchorFraction.y * (1.0f - Scale) * (TeeSize + 3.0f),
+			0.0f, std::max(m_Height - PlacedHeight, 0.0f));
+
+		float SpanLeft, SpanRight;
+		m_HudLayout.FreeSpanX(EHudElement::FROZEN_TEES, PlacedY, PlacedHeight, PlacedX, OverlapPadding, SpanLeft, SpanRight);
+
+		// The screen edge is not a neighbour, the layout pulls the row back from that by itself
+		if(SpanRight < m_Width)
+		{
+			// Limited by whichever is tighter, the room from where the row starts or the whole gap.
+			// Worked out without the row's current width, which this decides.
+			const float RoomFromStart = (SpanRight - PlacedX) / (Scale + ScaleShift);
+			const float RoomInGap = (SpanRight - SpanLeft) / Scale;
+			TeeRoom = std::max(round_truncate(std::min(RoomFromStart, RoomInGap) / TeeSize), 0);
+			// A row dropped right on top of something was put there on purpose
+			if(TeePlacement.m_Offset != vec2(0.0f, 0.0f))
+				TeeRoom = std::max(TeeRoom, 1);
+		}
+
+		if(SpanLeft > 0.0f)
+		{
+			const float RowWidth = m_HudLayout.NaturalRect(EHudElement::FROZEN_TEES).m_Size.x;
+			TeeHudX = std::max(TeeDefaultX, SpanLeft - TeePlacement.m_Offset.x - ScaleShift * RowWidth);
+		}
+	}
 
 	m_HudLayout.ReportNominalRect(EHudElement::FROZEN_TEES,
 		vec2(TeeHudX, TeeRowY), vec2(TeeSize, TeeSize + 3.0f));

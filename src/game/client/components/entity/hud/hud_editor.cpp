@@ -534,7 +534,7 @@ void CHudEditor::RenderPopup()
 	// by side and the full reset, plus the rows that only appear when they have something to say.
 	// Counted rather than guessed, so the panel is never left with a dead strip along the bottom or
 	// a row cut off the end of it.
-	const int NumRows = 9 + (pEnabled == nullptr ? 0 : 1) + (pEnabled2 == nullptr ? 0 : 1) + (pEnabled3 == nullptr ? 0 : 1) + (Pushes ? 1 : 0) + (Attached ? 2 : 0);
+	const int NumRows = 9 + (pEnabled == nullptr ? 0 : 1) + (pEnabled2 == nullptr ? 0 : 1) + (pEnabled3 == nullptr ? 0 : 1) + (Pushes ? 1 : 0) + (Attached ? 3 : 0);
 
 	CUIRect Popup;
 	Popup.w = 210.0f;
@@ -724,6 +724,10 @@ void CHudEditor::RenderPopup()
 				// it starts on one
 				const EHudPushDirection Side = Placement.m_AttachSide == EHudPushDirection::NONE ? EHudPushDirection::RIGHT : Placement.m_AttachSide;
 				Layout().SetAttach(Element, (EHudElement)Next, Side, Placement.m_AttachGap);
+				// Centred is what attaching is expected to mean, but switching from one target to
+				// another keeps whatever was chosen
+				if(!Attached)
+					Layout().SetAttachCentered(Element, true);
 			}
 		}
 	}
@@ -753,6 +757,14 @@ void CHudEditor::RenderPopup()
 		const int64_t Value = DoNumber(&s_AttachGap, &s_Less, &s_More, &Row, Localize("Attach gap"), Current, 0, 400, 1);
 		if(Value != Current)
 			Layout().SetAttach(Element, Placement.m_AttachTarget, Placement.m_AttachSide, Value / 10.0f);
+	}
+
+	if(Attached)
+	{
+		static CButtonContainer s_AttachCentered;
+		NextRow();
+		if(DoCheckBox(&s_AttachCentered, &Row, Localize("Center on target"), Placement.m_AttachCentered))
+			Layout().SetAttachCentered(Element, !Placement.m_AttachCentered);
 	}
 
 	{
@@ -836,7 +848,9 @@ void CHudEditor::OnRender()
 			if(m_Drag == EDrag::NONE)
 			{
 				const std::optional<EHudElement> Hit = ElementAt(Mouse);
-				if(Hit.has_value())
+				// A centred attachment decides the position on its own, so a drag would only
+				// spring back when let go of
+				if(Hit.has_value() && !Layout().IsCenteredOnTarget(Hit.value()))
 				{
 					m_Drag = EDrag::MOVE;
 					m_DragElement = Hit.value();

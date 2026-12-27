@@ -133,6 +133,8 @@ public:
 		EHudElement m_AttachTarget = EHudElement::NUM_HUD_ELEMENTS;
 		EHudPushDirection m_AttachSide = EHudPushDirection::NONE;
 		float m_AttachGap = 0.0f;
+		// Lined up with the middle of the target instead of keeping its own offset along that side
+		bool m_AttachCentered = false;
 
 		// Whether the scoreboard covering this element is reason enough to stop drawing it. Off for
 		// the few that carry something the player still needs while it is up.
@@ -259,6 +261,18 @@ public:
 	void SetAttach(EHudElement Element, EHudElement Target, EHudPushDirection Side, float Gap);
 
 	/**
+	 * Keeps an attached element centred along the side it is attached to, whatever size either of
+	 * the two takes on. Its own offset has no say while this holds. Ignored while not attached.
+	 */
+	void SetAttachCentered(EHudElement Element, bool Centered);
+
+	/**
+	 * Whether an element's position is decided entirely by a centred attachment right now. The
+	 * offset still applies while the target is not on screen.
+	 */
+	bool IsCenteredOnTarget(EHudElement Element) const;
+
+	/**
 	 * Exempts one element from being shoved around and from being pulled flush.
 	 *
 	 * The editor holds the element under the cursor here. Without it the solver keeps relocating
@@ -295,9 +309,19 @@ public:
 	 * Which corners of an element should be rounded.
 	 *
 	 * A corner that sits against the screen edge, or against another element's edge, is squared
-	 * off so that neighbouring panels read as one surface instead of two boxes with a seam.
+	 * off so that neighbouring panels read as one surface instead of two boxes with a seam. Only
+	 * elements with a panel of their own count as neighbours, see HasPanel.
 	 */
 	int CornerFlags(EHudElement Element) const;
+
+	/**
+	 * Whether an element draws a background panel that a neighbouring one can merge with.
+	 *
+	 * Bare text and icons have no edge to join up with, so sitting next to them must not square
+	 * off anything. Chat counts as bare too, since its messages are separate, fully rounded boxes.
+	 */
+	static bool HasPanel(EHudElement Element);
+
 	/**
 	 * Puts one element's placement back to what the table says, offsets and all.
 	 *
@@ -453,7 +477,11 @@ public:
 	 *
 	 * For an element that sizes itself to whatever space is going, rather than one that stacks
 	 * against a single named neighbour. Anything not currently drawing is ignored, so the space
-	 * opens up as soon as its occupant disappears.
+	 * opens up as soon as its occupant disappears. So is anything attached to the element itself,
+	 * since that follows it around and would otherwise push it along forever.
+	 *
+	 * The band and the preferred x are where the element ends up on screen, not where it draws
+	 * before its placement is applied.
 	 */
 	void FreeSpanX(EHudElement Element, float Y, float Height, float PreferredX, float Padding, float &Left, float &Right) const;
 	vec2 ToElementSpace(EHudElement Element, vec2 Pos) const;

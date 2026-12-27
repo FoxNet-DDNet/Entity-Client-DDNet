@@ -283,7 +283,10 @@ void CHudLayout::SolvePushes()
 		// attached position the instant the drag ended, since releasing clears m_Held and the
 		// attachment immediately overrode the offset the drag had just written. Holding shift
 		// runs the solver, which is where to see what the attachment is actually going to do.
-		if(Element != m_Held && !m_PushSuspended &&
+		//
+		// A centred attachment is the exception. It leaves the offset no say at all, so there is
+		// no placement to show apart from the attachment, and the editor does not let it be dragged.
+		if(Element != m_Held && (!m_PushSuspended || Placement.m_AttachCentered) &&
 			Placement.m_AttachSide != EHudPushDirection::NONE &&
 			Placement.m_AttachTarget != ATTACH_NONE &&
 			Placement.m_AttachTarget != Element &&
@@ -306,7 +309,9 @@ void CHudLayout::SolvePushes()
 				const vec2 Carry = Target.m_Pos - TargetUnmoved;
 				const float Gap = Placement.m_AttachGap;
 
-				vec2 Wanted = Rect.m_Pos + Carry;
+				vec2 Wanted = Placement.m_AttachCentered ?
+						      Target.m_Pos + (Target.m_Size - Rect.m_Size) * 0.5f :
+						      Rect.m_Pos + Carry;
 				switch(Placement.m_AttachSide)
 				{
 				case EHudPushDirection::LEFT:
@@ -707,6 +712,26 @@ vec2 CHudLayout::ToBaseSpace(EHudElement Element, vec2 Pos) const
 	return Pos * Scale + Translation;
 }
 
+bool CHudLayout::HasPanel(EHudElement Element)
+{
+	switch(Element)
+	{
+	case EHudElement::SCORE:
+	case EHudElement::MOVEMENT_INFO:
+	case EHudElement::SPECTATOR_COUNT:
+	case EHudElement::DUMMY_ACTIONS:
+	case EHudElement::SPECTATOR_HUD:
+	case EHudElement::MEDIA_ISLAND:
+	case EHudElement::FROZEN_TEES:
+	case EHudElement::VOTING:
+	case EHudElement::LOCAL_TIME:
+	case EHudElement::FINISH_PREDICTION:
+		return true;
+	default:
+		return false;
+	}
+}
+
 int CHudLayout::CornerFlags(EHudElement Element) const
 {
 	const CRect Rect = ResolvedRect(Element);
@@ -725,7 +750,7 @@ int CHudLayout::CornerFlags(EHudElement Element) const
 	auto SideTouched = [&](bool Vertical, float SideCoord, float Along) {
 		for(int i = 0; i < (int)EHudElement::NUM_HUD_ELEMENTS; i++)
 		{
-			if((EHudElement)i == Element || !IsLive((EHudElement)i))
+			if((EHudElement)i == Element || !IsLive((EHudElement)i) || !HasPanel((EHudElement)i))
 				continue;
 
 			const CRect Other = m_aPlacedRects[i];
@@ -806,7 +831,7 @@ bool CHudLayout::SideBlocked(EHudElement Element, EHudPushDirection Side) const
 
 	for(int i = 0; i < (int)EHudElement::NUM_HUD_ELEMENTS; i++)
 	{
-		if((EHudElement)i == Element || !IsLive((EHudElement)i))
+		if((EHudElement)i == Element || !IsLive((EHudElement)i) || !HasPanel((EHudElement)i))
 			continue;
 
 		const CRect Other = m_aPlacedRects[i];
@@ -843,6 +868,9 @@ void CHudLayout::FreeSpanX(EHudElement Element, float Y, float Height, float Pre
 	for(int i = 0; i < (int)EHudElement::NUM_HUD_ELEMENTS; i++)
 	{
 		if((EHudElement)i == Element || !IsLive((EHudElement)i))
+			continue;
+
+		if(m_aPlacements[i].m_AttachTarget == Element)
 			continue;
 
 		const CRect Other = ResolvedRect((EHudElement)i);
@@ -1078,6 +1106,7 @@ void CHudLayout::ConHudAttach(IConsole::IResult *pResult, void *pUserData)
 
 	const float Gap = pResult->NumArguments() > 3 ? pResult->GetFloat(3) : 2.0f;
 	pThis->SetAttach(Element, Target, Side, Gap);
+	pThis->SetAttachCentered(Element, pResult->NumArguments() > 4 && pResult->GetInteger(4) != 0);
 }
 
 void CHudLayout::ConHudReset(IConsole::IResult *pResult, void *pUserData)
@@ -1315,6 +1344,21 @@ void CHudLayout::SetAttach(EHudElement Element, EHudElement Target, EHudPushDire
 	// A gap means nothing without a side, and leaving one behind would make a detached element
 	// compare unequal to one that was never attached
 	Placement.m_AttachGap = Side == EHudPushDirection::NONE ? 0.0f : Gap;
+	if(Placement.m_AttachTarget == ATTACH_NONE)
+		Placement.m_AttachCentered = false;
+}
+
+void CHudLayout::SetAttachCentered(EHudElement Element, bool Centered)
+{
+	CPlacement &Placement = m_aPlacements[(int)Element];
+	Placement.m_AttachCentered = Centered && Placement.m_AttachTarget != ATTACH_NONE;
+}
+
+bool CHudLayout::IsCenteredOnTarget(EHudElement Element) const
+{
+	const CPlacement &Placement = m_aPlacements[(int)Element];
+	return Placement.m_AttachCentered && Placement.m_AttachTarget != ATTACH_NONE &&
+	       IsLive(Element) && IsLive(Placement.m_AttachTarget);
 }
 
 void CHudLayout::SetPush(EHudElement Element, EHudPushDirection Direction, int Priority, float Gap)
@@ -1340,6 +1384,7 @@ bool CHudLayout::IsDefault(EHudElement Element) const
 	       Placement.m_AttachTarget == Def.m_AttachTarget &&
 	       Placement.m_AttachSide == Def.m_AttachSide &&
 	       Placement.m_AttachGap == Def.m_AttachGap &&
+	       !Placement.m_AttachCentered &&
 	       Placement.m_HideWhenCovered == Def.m_HideWhenCovered;
 }
 
@@ -1392,11 +1437,12 @@ void CHudLayout::ConfigSaveCallback(IConfigManager *pConfigManager, void *pUserD
 		}
 		if(Placement.m_AttachTarget != gs_aHudElements[i].m_AttachTarget ||
 			Placement.m_AttachSide != gs_aHudElements[i].m_AttachSide ||
-			Placement.m_AttachGap != gs_aHudElements[i].m_AttachGap)
+			Placement.m_AttachGap != gs_aHudElements[i].m_AttachGap ||
+			Placement.m_AttachCentered)
 		{
 			const char *pTarget = Placement.m_AttachTarget == ATTACH_NONE ? "none" : gs_aHudElements[(int)Placement.m_AttachTarget].m_pName;
-			str_format(aBuf, sizeof(aBuf), "hud_attach %s %s %s %.3f", pName, pTarget,
-				gs_apPushDirectionNames[(int)Placement.m_AttachSide], Placement.m_AttachGap);
+			str_format(aBuf, sizeof(aBuf), "hud_attach %s %s %s %.3f %d", pName, pTarget,
+				gs_apPushDirectionNames[(int)Placement.m_AttachSide], Placement.m_AttachGap, Placement.m_AttachCentered ? 1 : 0);
 			pConfigManager->WriteLine(aBuf, ConfigDomain::ENTITYHUDLAYOUT);
 		}
 	}
@@ -1413,8 +1459,8 @@ void CHudLayout::OnConsoleInit()
 	Console()->Register("hud_anchor", "s[element] s[anchor]", CFGFLAG_CLIENT, ConHudAnchor, this, "Set which point of a HUD element stays put while it is scaled");
 	Console()->Register("hud_push", "s[element] s[direction] ?i[priority] ?f[gap]", CFGFLAG_CLIENT, ConHudPush, this,
 		"Set which way a HUD element is shoved when something with a higher priority is in its way");
-	Console()->Register("hud_attach", "s[element] s[target] s[side] ?f[gap]", CFGFLAG_CLIENT, ConHudAttach, this,
-		"Stick a HUD element to one side of another so it travels with it. Target none detaches it");
+	Console()->Register("hud_attach", "s[element] s[target] s[side] ?f[gap] ?i[centered]", CFGFLAG_CLIENT, ConHudAttach, this,
+		"Stick a HUD element to one side of another so it travels with it, optionally centered along that side. Target none detaches it");
 	Console()->Register("hud_hide_covered", "s[element] i[hide]", CFGFLAG_CLIENT, ConHudHideCovered, this,
 		"Whether a HUD element stops drawing while the scoreboard covers it");
 	Console()->Register("hud_reset", "?s[element]", CFGFLAG_CLIENT, ConHudReset, this, "Reset one HUD element, or all of them, to its default placement");
