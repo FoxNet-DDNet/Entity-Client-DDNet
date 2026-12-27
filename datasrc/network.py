@@ -89,6 +89,8 @@ enum
 	// Whether to render the Laser Head at the "from" and/or "to" position
 	COSMETIC_LASER_FLAG_FROM_HEAD=4,
 	COSMETIC_LASER_FLAG_TO_HEAD=8,
+
+	COSMETIC_FLAG_NO_INTERPOLATION=16,
 };
 // FoxNet>
 '''

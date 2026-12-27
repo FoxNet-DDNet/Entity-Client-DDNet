@@ -980,8 +980,17 @@ void CItems::ReconstructSmokeTrail(const CProjectileData *pCurrent, int DestroyT
 	}
 }
 
+static bool InterpolateCosmetic(int PrevFlags, int Flags)
+{
+	// Offsets and world positions can't be mixed
+	return !(Flags & COSMETIC_FLAG_NO_INTERPOLATION) && !((PrevFlags ^ Flags) & COSMETIC_FLAG_ANCHORED);
+}
+
 void CItems::RenderCosmeticLaser(const CNetObj_CosmeticLaser *pPrev, const CNetObj_CosmeticLaser *pCurrent)
 {
+	if(!InterpolateCosmetic(pPrev->m_Flags, pCurrent->m_Flags))
+		pPrev = pCurrent;
+
 	const int Flags = pCurrent->m_Flags;
 	const bool Anchored = Flags & COSMETIC_FLAG_ANCHORED;
 	const int Owner = pCurrent->m_Owner;
@@ -1164,6 +1173,9 @@ void CItems::RenderCosmeticLaser(const CNetObj_CosmeticLaser *pPrev, const CNetO
 }
 void CItems::RenderCosmeticPickup(const CNetObj_CosmeticPickup *pPrev, const CNetObj_CosmeticPickup *pCurrent)
 {
+	if(!InterpolateCosmetic(pPrev->m_Flags, pCurrent->m_Flags))
+		pPrev = pCurrent;
+
 	const int Flags = pCurrent->m_Flags;
 	const bool Anchored = Flags & COSMETIC_FLAG_ANCHORED;
 	const int Owner = pCurrent->m_Owner;
@@ -1262,6 +1274,9 @@ void CItems::RenderCosmeticPickup(const CNetObj_CosmeticPickup *pPrev, const CNe
 
 void CItems::RenderCosmeticProjectile(const CNetObj_CosmeticProjectile *pPrev, const CNetObj_CosmeticProjectile *pCurrent)
 {
+	if(!InterpolateCosmetic(pPrev->m_Flags, pCurrent->m_Flags))
+		pPrev = pCurrent;
+
 	const int Flags = pCurrent->m_Flags;
 	const bool Anchored = Flags & COSMETIC_FLAG_ANCHORED;
 	const int Owner = pCurrent->m_Owner;
