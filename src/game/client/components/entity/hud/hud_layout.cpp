@@ -975,7 +975,11 @@ void CHudLayout::ConHudMove(IConsole::IResult *pResult, void *pUserData)
 		return;
 	}
 
-	pThis->SetOffset(Element, vec2(pResult->GetFloat(1), pResult->GetFloat(2)));
+	// Stored as it is, without holding it to the screen. While the config loads nothing has been drawn
+	// yet, so the only size to go by is the rough one from the table, and an element that is really
+	// smaller than that would be pulled away from the edge it was put against. It is clamped wherever
+	// it is used anyway, by which time the element has said how large it is.
+	pThis->m_aPlacements[(int)Element].m_Offset = vec2(pResult->GetFloat(1), pResult->GetFloat(2));
 }
 
 void CHudLayout::ConHudScale(IConsole::IResult *pResult, void *pUserData)
@@ -989,7 +993,15 @@ void CHudLayout::ConHudScale(IConsole::IResult *pResult, void *pUserData)
 		return;
 	}
 
-	pThis->SetScale(Element, pResult->GetFloat(1));
+	if(pThis->IsLive(Element))
+	{
+		pThis->SetScale(Element, pResult->GetFloat(1));
+		return;
+	}
+
+	// How large it may get depends on its size, which is not known until it draws, see ConHudMove
+	pThis->m_aPlacements[(int)Element].m_Scale = std::clamp(pResult->GetFloat(1), MIN_SCALE, MAX_SCALE);
+	pThis->m_ContainersDirty = true;
 }
 
 void CHudLayout::ConHudHideCovered(IConsole::IResult *pResult, void *pUserData)
@@ -1438,10 +1450,6 @@ void CHudLayout::ConfigSaveCallback(IConfigManager *pConfigManager, void *pUserD
 		const char *pName = gs_aHudElements[i].m_pName;
 		char aBuf[128];
 
-		// The anchor and the scale decide the rect the offset is held inside, so both are written
-		// ahead of the move. Read back the other way round, an offset that only fits once the
-		// element has been shrunk is measured against its full size instead, and clamped away
-		// before the scale that made room for it has been applied.
 		if(Placement.m_Anchor != gs_aHudElements[i].m_DefaultAnchor)
 		{
 			str_format(aBuf, sizeof(aBuf), "hud_anchor %s %s", pName, gs_apAnchorNames[(int)Placement.m_Anchor]);

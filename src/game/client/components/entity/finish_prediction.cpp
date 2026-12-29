@@ -3305,7 +3305,8 @@ void CFinishPrediction::RenderHud(bool Preview)
 {
 	CHudLayout &Layout = GameClient()->m_Hud.HudLayout();
 
-	if(!g_Config.m_ClShowhudFinishPrediction)
+	// The editor still shows a box for it while it is switched off, so it needs the size then too
+	if(!g_Config.m_ClShowhudFinishPrediction && !GameClient()->m_HudEditor.IsActive())
 	{
 		Layout.ClearNominalRect(EHudElement::FINISH_PREDICTION);
 		return;
@@ -3335,6 +3336,36 @@ void CFinishPrediction::RenderHud(bool Preview)
 	const float Left = 0.0f;
 	const float Top = 125.0f;
 
+	const bool HasRow = ShowTime || ShowPercent;
+	const bool HasBar = ShowBar;
+
+	// Each column is measured from a reference and not from the figure standing in it, so the panel
+	// keeps one width while the digits change underneath and so a column is already its full size
+	// before its figure has arrived. A figure wider than its reference -- a prediction that has run
+	// past the hour -- still gets the room it needs.
+	const float TimeReference = ShowTime ? TextRender()->TextWidth(FontSize, "~00:00.00", -1, -1.0f) : 0.0f;
+	const float ValueReference = ShowPercent ? TextRender()->TextWidth(FontSize, "100.0%", -1, -1.0f) : 0.0f;
+
+	// The panel is the parts that are in it and nothing else. Switching the bar off takes its
+	// length away with it rather than leaving it reserved behind the figures, and switching both
+	// figures off leaves the bar's strip on its own.
+	//
+	// The floor is two of the shared corner radii, so that there is always a side left between the
+	// arcs for them to be drawn against; nothing the font can measure comes anywhere near it, but a
+	// panel that cannot be rounded is not worth the one comparison it costs to rule out.
+	auto PanelWidth = [&](float TimeWidth, float PercentWidth) {
+		const float RowWidth = HasRow ? Padding * 2.0f + TimeWidth + PercentWidth + (ShowTime && ShowPercent ? ColumnGap : 0.0f) : 0.0f;
+		return std::max(10.0f, std::max(HasBar ? BarWidth : 0.0f, RowWidth));
+	};
+	const float Height = Padding * 2.0f + (HasRow ? LineHeight : 0.0f) +
+			     (HasBar ? (HasRow ? BarGap : 0.0f) + BarHeight : 0.0f);
+
+	// Reported even with nothing to draw. Otherwise the layout assumes a panel with every part in
+	// it, and moves one that is smaller than that away from the screen edge.
+	Layout.ReportNominalRect(EHudElement::FINISH_PREDICTION, vec2(Left, Top), vec2(PanelWidth(TimeReference, ValueReference), Height));
+	if(!g_Config.m_ClShowhudFinishPrediction)
+		return;
+
 	// The predicted time on the left and the percentage against the right edge, with the bar
 	// running the full width under both. The time is the headline figure here rather than a
 	// footnote under one, which is why there is no label: a time and a percentage over a progress
@@ -3353,7 +3384,6 @@ void CFinishPrediction::RenderHud(bool Preview)
 	}
 	else if(m_State == EState::IDLE)
 	{
-		Layout.ClearNominalRect(EHudElement::FINISH_PREDICTION);
 		return;
 	}
 	else if(m_State == EState::SEARCHING)
@@ -3366,10 +3396,7 @@ void CFinishPrediction::RenderHud(bool Preview)
 		// is still worth being able to see, since it is the difference between "not working" and
 		// "nothing to say about this map", so it is a setting rather than a decision.
 		if(g_Config.m_ClShowhudFinishPredictionHideNoRoute)
-		{
-			Layout.ClearNominalRect(EHudElement::FINISH_PREDICTION);
 			return;
-		}
 		str_copy(aValue, "?");
 	}
 	else if(!m_HasProgress)
@@ -3390,44 +3417,13 @@ void CFinishPrediction::RenderHud(bool Preview)
 	}
 	const bool HasPrediction = ShowTime && aPrediction[0] != '\0';
 	const bool HasValue = ShowPercent;
-	const bool HasRow = ShowTime || ShowPercent;
-	const bool HasBar = ShowBar;
 	if(!HasPrediction && !HasValue && !HasBar)
-	{
-		Layout.ClearNominalRect(EHudElement::FINISH_PREDICTION);
 		return;
-	}
 
 	const float ValueWidth = HasValue ? TextRender()->TextWidth(FontSize, aValue, -1, -1.0f) : 0.0f;
-	// Each column is measured from a reference and not from the figure standing in it, so the panel
-	// keeps one width while the digits change underneath and so a column is already its full size
-	// before its figure has arrived. A figure wider than its reference -- a prediction that has run
-	// past the hour -- still gets the room it needs.
-	float RowWidth = 0.0f;
-	if(HasRow)
-	{
-		RowWidth = Padding * 2.0f;
-		if(ShowTime)
-		{
-			RowWidth += std::max(TextRender()->TextWidth(FontSize, "~00:00.00", -1, -1.0f),
-				HasPrediction ? TextRender()->TextWidth(FontSize, aPrediction, -1, -1.0f) : 0.0f);
-		}
-		if(ShowPercent)
-			RowWidth += std::max(TextRender()->TextWidth(FontSize, "100.0%", -1, -1.0f), ValueWidth);
-		if(ShowTime && ShowPercent)
-			RowWidth += ColumnGap;
-	}
-	// The panel is the parts that are in it and nothing else. Switching the bar off takes its
-	// length away with it rather than leaving it reserved behind the figures, and switching both
-	// figures off leaves the bar's strip on its own.
-	//
-	// The floor is two of the shared corner radii, so that there is always a side left between the
-	// arcs for them to be drawn against; nothing the font can measure comes anywhere near it, but a
-	// panel that cannot be rounded is not worth the one comparison it costs to rule out.
-	const float Width = std::max(10.0f, std::max(HasBar ? BarWidth : 0.0f, RowWidth));
+	const float PredictionWidth = HasPrediction ? TextRender()->TextWidth(FontSize, aPrediction, -1, -1.0f) : 0.0f;
+	const float Width = PanelWidth(std::max(TimeReference, PredictionWidth), std::max(ValueReference, ValueWidth));
 	const float InnerWidth = Width - Padding * 2.0f;
-	const float Height = Padding * 2.0f + (HasRow ? LineHeight : 0.0f) +
-			     (HasBar ? (HasRow ? BarGap : 0.0f) + BarHeight : 0.0f);
 	const float x = Left;
 
 	Layout.ReportNaturalRect(EHudElement::FINISH_PREDICTION, vec2(x, Top), vec2(Width, Height));
