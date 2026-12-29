@@ -49,7 +49,7 @@ try {
     Remove-Item -LiteralPath $ErrorFile -ErrorAction SilentlyContinue
     Start-Process -FilePath (Join-Path $Install 'DDNet.exe')
 } catch {
-    $_ | Out-String | Set-Content -LiteralPath $ErrorFile
+    [IO.File]::WriteAllText($ErrorFile, $_.Exception.Message)
     Start-Process -FilePath (Join-Path $Install 'DDNet.exe') -ErrorAction SilentlyContinue
 } finally {
     Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
@@ -65,18 +65,23 @@ app=$2
 parent=$3
 error_file=$4
 while kill -0 "$parent" 2>/dev/null; do sleep 1; done
-mount_dir=$(mktemp -d) || exit 1
+fail() {
+    detail=$(printf '%s\n' "$2" | head -n 1)
+    printf '%s\n' "$1${detail:+: $detail}" > "$error_file"
+    [ -d "$app" ] && open "$app"
+    exit 1
+}
+mount_dir=$(mktemp -d 2>&1) || fail 'Could not create a folder for the update' "$mount_dir"
 backup="${app}.update-backup.$$"
-fail() { echo "$1" > "$error_file"; [ -d "$app" ] && open "$app"; exit 1; }
 cleanup() { hdiutil detach "$mount_dir" -quiet >/dev/null 2>&1 || true; rmdir "$mount_dir" 2>/dev/null || true; }
 trap cleanup EXIT
-hdiutil attach -readonly -nobrowse -quiet -mountpoint "$mount_dir" "$archive" || fail 'Could not mount the update DMG'
+output=$(hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" "$archive" 2>&1) || fail 'Could not mount the update DMG' "$output"
 [ -x "$mount_dir/DDNet.app/Contents/MacOS/DDNet" ] || fail 'Invalid E-Client release package'
-mv "$app" "$backup" || fail 'Could not move the installed app'
-if ! ditto "$mount_dir/DDNet.app" "$app" || [ ! -x "$app/Contents/MacOS/DDNet" ]; then
+output=$(mv "$app" "$backup" 2>&1) || fail 'Could not move the installed app' "$output"
+if ! output=$(ditto "$mount_dir/DDNet.app" "$app" 2>&1) || [ ! -x "$app/Contents/MacOS/DDNet" ]; then
     rm -rf "$app"
     mv "$backup" "$app"
-    fail 'Could not install the new app'
+    fail 'Could not install the new app' "$output"
 fi
 rm -rf "$backup"
 rm -f "$error_file"
@@ -92,16 +97,23 @@ install=$2
 parent=$3
 error_file=$4
 while kill -0 "$parent" 2>/dev/null; do sleep 1; done
-stage=$(mktemp -d) || exit 1
+fail() {
+    detail=$(printf '%s\n' "$2" | head -n 1)
+    printf '%s\n' "$1${detail:+: $detail}" > "$error_file"
+    if [ -x "$install/DDNet" ]; then "$install/DDNet" >/dev/null 2>&1 & fi
+    exit 1
+}
+# Extract next to the archive, /tmp can be too small or mounted noexec
+stage="${archive%/*}/stage"
 trap 'rm -rf "$stage"' EXIT
-fail() { echo "$1" > "$error_file"; if [ -x "$install/DDNet" ]; then "$install/DDNet" >/dev/null 2>&1 & fi; exit 1; }
-tar -xJf "$archive" -C "$stage" || fail 'Could not extract the update'
+output=$( (rm -rf "$stage" && mkdir "$stage") 2>&1) || fail 'Could not create a folder for the update' "$output"
+output=$(tar -xJf "$archive" -C "$stage" 2>&1) || fail 'Could not extract the update' "$output"
 package=$(find "$stage" -mindepth 1 -maxdepth 1 -type d -name 'DDNet-*' -print -quit)
-[ -n "$package" ] && [ -x "$package/DDNet" ] || fail 'Invalid E-Client release package'
+[ -n "$package" ] && [ -f "$package/DDNet" ] || fail 'Invalid E-Client release package'
 for item in "$package"/* "$package"/.[!.]* "$package"/..?*; do
     [ -e "$item" ] || continue
     [ "${item##*/}" = storage.cfg ] && continue
-    cp -a "$item" "$install/" || fail 'Could not install the update'
+    output=$(cp -a "$item" "$install/" 2>&1) || fail 'Could not install the update' "$output"
 done
 rm -f "$error_file"
 "$install/DDNet" >/dev/null 2>&1 &
@@ -145,6 +157,16 @@ rm -f "$error_file"
 		return Success;
 	}
 
+	void WriteInstallError(IStorage *pStorage, const char *pError)
+	{
+		log_error("eclient_updater", "%s", pError);
+		IOHANDLE File = pStorage->OpenFile(ERROR_FILE, IOFLAG_WRITE, IStorage::TYPE_SAVE);
+		if(!File)
+			return;
+		io_write(File, pError, str_length(pError));
+		io_close(File);
+	}
+
 	bool IsReleaseInstallation(IStorage *pStorage)
 	{
 		char aPath[IO_MAX_PATH_LENGTH];
@@ -166,7 +188,13 @@ void CEClientUpdater::Init()
 	char *pError = m_pStorage->ReadFileStr(ERROR_FILE, IStorage::TYPE_SAVE);
 	if(pError)
 	{
-		log_error("eclient_updater", "Previous update failed: %s", pError);
+		if(str_utf8_check(pError))
+			str_copy(m_aInstallError, pError);
+		str_sanitize_cc(m_aInstallError);
+		str_clean_whitespaces(m_aInstallError);
+		if(m_aInstallError[0] == '\0')
+			str_copy(m_aInstallError, "Unknown error");
+		log_error("eclient_updater", "Previous update failed: %s", m_aInstallError);
 		free(pError);
 		m_pStorage->RemoveFile(ERROR_FILE, IStorage::TYPE_SAVE);
 	}
@@ -272,6 +300,7 @@ void CEClientUpdater::Download()
 	m_pRequest->ExpectSha256(Digest);
 	m_pRequest->SkipByFileTime(false);
 	m_Progress = 0;
+	m_aInstallError[0] = '\0';
 	m_State = EState::DOWNLOADING;
 	m_pHttp->Run(m_pRequest);
 }
@@ -308,7 +337,7 @@ bool CEClientUpdater::LaunchInstaller()
 	char aScript[IO_MAX_PATH_LENGTH];
 	if(!WriteInstaller(m_pStorage, aScript, sizeof(aScript)))
 	{
-		log_error("eclient_updater", "Could not write the update installer");
+		WriteInstallError(m_pStorage, "Could not write the update installer");
 		return false;
 	}
 	char aArchive[IO_MAX_PATH_LENGTH];
@@ -326,10 +355,16 @@ bool CEClientUpdater::LaunchInstaller()
 	char aInstall[IO_MAX_PATH_LENGTH];
 	str_copy(aInstall, aExecutable);
 	if(fs_parent_dir(aInstall) != 0)
+	{
+		WriteInstallError(m_pStorage, "Could not find the install folder");
 		return false;
+	}
 #if defined(CONF_PLATFORM_MACOS)
 	if(fs_parent_dir(aInstall) != 0 || fs_parent_dir(aInstall) != 0 || !str_endswith(aInstall, ".app"))
+	{
+		WriteInstallError(m_pStorage, "Could not find the installed app");
 		return false;
+	}
 #endif
 	char aPid[32];
 	str_format(aPid, sizeof(aPid), "%d", process_id());
@@ -342,7 +377,7 @@ bool CEClientUpdater::LaunchInstaller()
 #endif
 	if(Process == INVALID_PROCESS)
 	{
-		log_error("eclient_updater", "Could not launch the update installer");
+		WriteInstallError(m_pStorage, "Could not launch the update installer");
 		return false;
 	}
 	return true;

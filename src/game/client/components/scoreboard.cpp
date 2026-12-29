@@ -31,6 +31,7 @@ static constexpr float ROUNDING = 7.5f;
 static constexpr ColorRGBA BACKGROUND_COLOR(0.0f, 0.0f, 0.0f, 0.5f);
 
 static constexpr float POPUP_WIDTH = 110.0f;
+static constexpr float POPUP_INVITE_HEIGHT = 21.5f; // EClient: button and spacing
 
 static constexpr ColorRGBA TEAM_RED_TITLE_COLOR(0.975f, 0.17f, 0.17f);
 static constexpr ColorRGBA TEAM_BLUE_TITLE_COLOR(0.17f, 0.46f, 0.975f);
@@ -463,9 +464,10 @@ void CScoreboard::RenderSpectators(CUIRect Spectators)
 				m_ScoreboardPopupContext.m_IsLocal = GameClient()->m_aLocalIds[0] == pInfo->m_ClientId ||
 								     (Client()->DummyConnected() && GameClient()->m_aLocalIds[1] == pInfo->m_ClientId);
 				m_ScoreboardPopupContext.m_IsSpectating = true;
+				m_ScoreboardPopupContext.m_CanInvite = CanInviteToTeam(pInfo->m_ClientId); // EClient
 
 				Ui()->DoPopupMenu(&m_ScoreboardPopupContext, Ui()->MouseX(), Ui()->MouseY(), POPUP_WIDTH,
-					m_ScoreboardPopupContext.m_IsLocal ? 30.0f : 60.0f, &m_ScoreboardPopupContext, CScoreboardPopupContext::Render);
+					(m_ScoreboardPopupContext.m_IsLocal ? 30.0f : 60.0f) + (m_ScoreboardPopupContext.m_CanInvite ? POPUP_INVITE_HEIGHT : 0.0f), &m_ScoreboardPopupContext, CScoreboardPopupContext::Render);
 			}
 
 			if(Ui()->HotItem() == &m_aPlayers[pInfo->m_ClientId].m_PlayerButtonId ||
@@ -749,9 +751,10 @@ void CScoreboard::RenderScoreboard(CUIRect Scoreboard, int Team, int CountStart,
 					m_ScoreboardPopupContext.m_IsLocal = GameClient()->m_aLocalIds[0] == pInfo->m_ClientId ||
 									     (Client()->DummyConnected() && GameClient()->m_aLocalIds[1] == pInfo->m_ClientId);
 					m_ScoreboardPopupContext.m_IsSpectating = false;
+					m_ScoreboardPopupContext.m_CanInvite = CanInviteToTeam(pInfo->m_ClientId); // EClient
 
 					Ui()->DoPopupMenu(&m_ScoreboardPopupContext, Ui()->MouseX(), Ui()->MouseY(), POPUP_WIDTH,
-						m_ScoreboardPopupContext.m_IsLocal ? 58.5f : 87.5f, &m_ScoreboardPopupContext, CScoreboardPopupContext::Render);
+						(m_ScoreboardPopupContext.m_IsLocal ? 58.5f : 87.5f) + (m_ScoreboardPopupContext.m_CanInvite ? POPUP_INVITE_HEIGHT : 0.0f), &m_ScoreboardPopupContext, CScoreboardPopupContext::Render);
 				}
 
 				if(Ui()->HotItem() == &Player.m_PlayerButtonId ||
@@ -1399,6 +1402,17 @@ const char *CScoreboard::GetTeamName(int Team) const
 		return nullptr;
 }
 
+// EClient
+bool CScoreboard::CanInviteToTeam(int ClientId) const
+{
+	const int LocalId = GameClient()->m_Snap.m_LocalClientId;
+	if(Client()->State() != IClient::STATE_ONLINE || LocalId < 0 || ClientId == LocalId)
+		return false;
+
+	const int LocalTeam = GameClient()->m_Teams.Team(LocalId);
+	return LocalTeam != TEAM_FLOCK && LocalTeam != TEAM_SUPER && GameClient()->m_Teams.Team(ClientId) != LocalTeam;
+}
+
 CUi::EPopupMenuFunctionResult CScoreboard::CScoreboardPopupContext::Render(void *pContext, CUIRect View, bool Active)
 {
 	CScoreboardPopupContext *pPopupContext = static_cast<CScoreboardPopupContext *>(pContext);
@@ -1477,13 +1491,13 @@ CUi::EPopupMenuFunctionResult CScoreboard::CScoreboardPopupContext::Render(void 
 		pScoreboard->Ui()->DoToolTip(&pPopupContext->m_EmoticonAction, &Action, Client.m_EmoticonIgnore ? Localize("Unmute emoticons") : Localize("Mute emoticons"));
 	}
 
-	View.HSplitTop(ItemSpacing * 2, nullptr, &View);
-	View.HSplitTop(ButtonSize, &Container, &View);
-
 	bool IsSpectating = pScoreboard->GameClient()->m_Snap.m_SpecInfo.m_Active && pScoreboard->GameClient()->m_Snap.m_SpecInfo.m_SpectatorId == pPopupContext->m_ClientId;
 	ColorRGBA SpectateButtonColor = ColorRGBA(1.0f, 1.0f, 1.0f, (IsSpectating ? 0.25f : 0.5f) * pUi->ButtonColorMul(&pPopupContext->m_SpectateButton));
 	if(!pPopupContext->m_IsSpectating)
 	{
+		View.HSplitTop(ItemSpacing * 2, nullptr, &View);
+		View.HSplitTop(ButtonSize, &Container, &View);
+
 		if(pUi->DoButton_PopupMenu(&pPopupContext->m_SpectateButton, Localize("Spectate"), &Container, FontSize, TEXTALIGN_MC, 0.0f, false, true, SpectateButtonColor))
 		{
 			if(IsSpectating)
@@ -1509,6 +1523,26 @@ CUi::EPopupMenuFunctionResult CScoreboard::CScoreboardPopupContext::Render(void 
 					pScoreboard->Console()->ExecuteLine(aEscapedCommand, IConsole::CLIENT_ID_UNSPECIFIED);
 				}
 			}
+		}
+	}
+
+	// EClient
+	if(pPopupContext->m_CanInvite)
+	{
+		View.HSplitTop(ItemSpacing * 2, nullptr, &View);
+		View.HSplitTop(ButtonSize, &Container, &View);
+
+		const ColorRGBA InviteButtonColor = ColorRGBA(1.0f, 1.0f, 1.0f, 0.5f * pUi->ButtonColorMul(&pPopupContext->m_InviteButton));
+		if(pUi->DoButton_PopupMenu(&pPopupContext->m_InviteButton, Localize("Invite"), &Container, FontSize, TEXTALIGN_MC, 0.0f, false, true, InviteButtonColor))
+		{
+			char aCommand[2 * MAX_NAME_LENGTH + 32];
+			str_copy(aCommand, "say /invite \"");
+			char *pDst = aCommand + str_length(aCommand);
+			str_escape(&pDst, Client.m_aName, aCommand + sizeof(aCommand));
+			str_append(aCommand, "\"");
+
+			pScoreboard->Console()->ExecuteLine(aCommand, IConsole::CLIENT_ID_UNSPECIFIED);
+			return CUi::POPUP_CLOSE_CURRENT;
 		}
 	}
 

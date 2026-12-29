@@ -260,12 +260,14 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 	CUIRect UpdateButton;
 	VersionUpdate.VSplitRight(100.0f, &VersionUpdate, &UpdateButton);
 	VersionUpdate.VSplitRight(10.0f, &VersionUpdate, nullptr);
-	char aBuf[128] = "";
+	char aBuf[640] = "";
+	const bool InstallFailed = pEClientUpdater->InstallError()[0] != '\0' &&
+				   (UpdateState == IEClientUpdater::EState::AVAILABLE || UpdateState == IEClientUpdater::EState::FAILED);
 	if(UpdateState == IEClientUpdater::EState::AVAILABLE)
 	{
 		str_format(aBuf, sizeof(aBuf), Localize("E-Client %s is out!"), pEClientUpdater->LatestVersion());
 		static CButtonContainer s_EClientUpdate;
-		if(GameClient()->m_Menus.DoButton_Menu(&s_EClientUpdate, Localize("Update now"), 0, &UpdateButton, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5.0f, 0.0f, ColorRGBA(0.0f, 0.0f, 0.0f, 0.25f)))
+		if(GameClient()->m_Menus.DoButton_Menu(&s_EClientUpdate, InstallFailed ? Localize("Retry") : Localize("Update now"), 0, &UpdateButton, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5.0f, 0.0f, ColorRGBA(0.0f, 0.0f, 0.0f, 0.25f)))
 			pEClientUpdater->Download();
 	}
 	else if(UpdateState == IEClientUpdater::EState::DOWNLOADING)
@@ -287,7 +289,19 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 		if(GameClient()->m_Menus.DoButton_Menu(&s_EClientRetry, Localize("Retry"), 0, &UpdateButton, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5.0f, 0.0f, ColorRGBA(0.0f, 0.0f, 0.25f)))
 			pEClientUpdater->Check();
 	}
-	Ui()->DoLabel(&VersionUpdate, aBuf, 14.0f, TEXTALIGN_ML);
+	SLabelProperties UpdateLabelProps;
+	if(InstallFailed)
+	{
+		str_format(aBuf, sizeof(aBuf), Localize("Update failed: %s"), pEClientUpdater->InstallError());
+		UpdateLabelProps.m_MaxWidth = VersionUpdate.w;
+		UpdateLabelProps.m_EllipsisAtEnd = true;
+		UpdateLabelProps.m_MinimumFontSize = 10.0f;
+		UpdateLabelProps.SetColor(ColorRGBA(1.0f, 0.4f, 0.4f, 1.0f));
+		static char s_InstallErrorTooltip;
+		Ui()->DoButtonLogic(&s_InstallErrorTooltip, 0, &VersionUpdate, BUTTONFLAG_NONE);
+		Ui()->DoToolTip(&s_InstallErrorTooltip, &VersionUpdate, pEClientUpdater->InstallError(), 300.0f);
+	}
+	Ui()->DoLabel(&VersionUpdate, aBuf, 14.0f, TEXTALIGN_ML, UpdateLabelProps);
 #elif defined(CONF_INFORM_UPDATE)
 	if(str_comp(Client()->LatestVersion(), "0") != 0)
 	{
