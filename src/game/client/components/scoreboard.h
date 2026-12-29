@@ -46,6 +46,8 @@ class CScoreboard : public CComponent
 	void SetUiMousePos(vec2 Pos);
 	void LockMouse();
 
+	bool CanInviteToTeam(int ClientId) const; // EClient
+
 	class CScoreboardPopupContext : public SPopupMenuId
 	{
 	public:
@@ -55,10 +57,12 @@ class CScoreboard : public CComponent
 		CButtonContainer m_EmoticonAction;
 
 		CButtonContainer m_SpectateButton;
+		CButtonContainer m_InviteButton; // EClient
 
 		int m_ClientId;
 		bool m_IsLocal;
 		bool m_IsSpectating;
+		bool m_CanInvite; // EClient
 
 		static CUi::EPopupMenuFunctionResult Render(void *pContext, CUIRect View, bool Active);
 	} m_ScoreboardPopupContext;
